@@ -135,7 +135,7 @@ CPU 上电时 MMU 是关的，虚拟地址 = 物理地址。但内核代码是�
 "高地址（KERNEL_BASE）"编译的，不开 MMU 就跑不起来。这是经典的鸡生蛋问题，
 EwokOS 的解法：**先用最简单的页表开 MMU，再换正式页表**。
 
-看 [start.c](https://github.com/MisaZhu/ewokos/blob/master/machines/raspix/kernel/bsp/start.c) 的 `_boot_start`：
+看 [start.c](https://github.com/MisaZhu/ewokos.machines/blob/main/raspix/kernel/bsp/start.c) 的 `_boot_start`：
 
 ```c
 void _boot_start(void) {
