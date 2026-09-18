@@ -36,7 +36,7 @@ EwokOS 是一个真实存在的、可运行的微内核操作系统（支持 ARM
 ```
 第 1 部分  起步（理解 + 环境 + 第一个裸机程序 + 汇编入门）
    │
-第 2 部分  内核（异常 → 内存 → 中断 → 进程 → 系统调用 → IPC）
+第 2 部分  内核（异常 → 内存 → 中断 → 进程 → 系统调用 → IPC → Capability）
    │
 第 3 部分  用户态（文件系统 → init/shell → 写自己的应用）
    │
@@ -65,6 +65,7 @@ EwokOS 是一个真实存在的、可运行的微内核操作系统（支持 ARM
 | [07 进程与调度器](07-进程与调度器) | 进程三要素、第一个进程的创建、上下文切换、调度、fork 与写时复制 | `kernel/kernel/src/proc.c`、`schedule.c` |
 | [08 系统调用](08-系统调用) | 系统调用的意义、`svc #0`、分发、与中断的异同 | `kernel/kernel/src/svc.c` |
 | [09 IPC 进程间通信](09-IPC进程间通信) | IPC 实现方法、数据交换效率、同步 RPC、通信即服务 | `kernel/kernel/src/ipc.c` |
+| [21 Capability 权限机制](21-Capability权限机制) | 能力票据、cnode、内核检查点、mint/grant 委派、`/etc/cap.json` 声明式策略 | `kernel/kernel/src/cap.c`、`system/basic/sys/init/cap_policy.c` |
 
 ### 第 3 部分：用户态
 
