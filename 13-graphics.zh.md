@@ -1,8 +1,10 @@
 # 13 图形系统与窗口系统
 
+> 语言: [English](13-graphics) | **中文**
+>
 > 本章目标：理解像素如何出现在屏幕上，看懂 EwokOS 图形栈的分层：
 > Framebuffer 驱动 → 图形库（g2d）→ 窗口系统（xwin）。
-> 本章术语（Framebuffer/Mailbox/graph_t/g2d/blt/ARGB/合成…）见 [附录·术语表](99-术语表-专业名词速查)。
+> 本章术语（Framebuffer/Mailbox/graph_t/g2d/blt/ARGB/合成…）见 [附录·术语表](99-glossary.zh)。
 
 ## 13.1 屏幕本质：一块共享内存
 
@@ -157,7 +159,7 @@ canvas.phy = shm_contig_phy_addr(g->shm_id, (ewokos_addr_t)g->buffer);
 （`ewokwm`、`mac1984`、`openlook` 等，由环境变量 `XTHEME` 选择）。
 xwm 本身是一个独立的用户态进程，它与 xserverd 之间的 IPC 协议、
 共享内存绘制机制以及“如何写一个自己的窗口管理器”，
-在 [第 20 章](20-xwm窗口管理器机制与实现) 专章详解。
+在 [第 20 章](20-xwm.zh) 专章详解。
 
 ### ④ 启动画面与控制台
 
@@ -200,5 +202,5 @@ xwm 本身是一个独立的用户态进程，它与 xserverd 之间的 IPC 协�
 - `xserverd` 用 `IPC_MULTI_TASK` 多线程池并行处理请求，保证鼠标低延迟；
 - 窗口、主题、事件分发都在用户态，崩了也不会带垮系统。
 
-想继续深入窗口系统，可以先读 [第 20 章 xwm 窗口管理器](20-xwm窗口管理器机制与实现)；
+想继续深入窗口系统，可以先读 [第 20 章 xwm 窗口管理器](20-xwm.zh)；
 下一章：把这一切真正放进一块 SD 卡，点亮你的树莓派。

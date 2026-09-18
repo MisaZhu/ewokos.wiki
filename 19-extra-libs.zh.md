@@ -1,10 +1,12 @@
 # 19 EwokOS 扩展库（sw.extra 与 projects）
 
+> 语言: [English](19-extra-libs) | **中文**
+>
 > 本章目标：盘点核心系统之外的两个"扩展"子模块——`sw.extra`（额外软件套件）与
 > `projects`（更多应用）——里都带了哪些库：SDL2、curses、HTML 引擎、3D、物理、
-> 多媒体框架……这是"ewokos 系列"的第四篇，接续 [18](18-EwokOS常用库) 的核心库。
+> 多媒体框架……这是"ewokos 系列"的第四篇，接续 [18](18-libs.zh) 的核心库。
 
-[18](18-EwokOS常用库) 章末尾提到过 `sw.extra`。本章把它和 `projects` 一起讲清楚：
+[18](18-libs.zh) 章末尾提到过 `sw.extra`。本章把它和 `projects` 一起讲清楚：
 它们都是**独立的 git 子模块**，不属于核心 `system/` 构建链，按需启用，
 里面 vendored 了一批"重量级"第三方库，供进阶应用（浏览器、视频播放器、3D、模拟器）使用。
 
@@ -15,7 +17,7 @@
 | **ewokos_extra** | [sw.extra/](https://github.com/misazhu/ewokos.extra/blob/main/) | 额外软件套件：SDL2 多媒体、curses 文本 UI，以及 vim/计算器/日历等应用 | 由 `make extra` 单独触发 |
 | **evokes.apps** | [projects/](https://github.com/MisaZhu/ewokos.projects/blob/main/) | 更多应用：浏览器、视频、屏保、软 3D，以及一堆模拟器与游戏 | `projects/Makefile` 的 `DIRS` 列出哪些就建哪些 |
 
-两者都遵循 [16](16-EwokOS库生态总览) 章讲的"手动源码级依赖管理"：
+两者都遵循 [16](16-libs-overview.zh) 章讲的"手动源码级依赖管理"：
 第三方库以源码 vendored 进目录，用定制 Makefile 针对 EwokOS SDK 交叉编译成静态 `.a`，
 再链接进各自的应用。它们**编译时依赖核心系统已装好的 SDK**
 （`system/build_<arch>/<hw>/{include,lib}`），所以必须先构建完 `system/` 才能构建扩展。
@@ -118,7 +120,7 @@
 | 库 | 用途 |
 |----|------|
 | **ffmpeg** | 业界标准多媒体框架：解封装、解码音视频（`lib/` 是完整 ffmpeg 源码 + EwokOS 定制构建 `ewok.mk`） |
-| **widget++** | 视频项目本地的控件变体：在核心 `widget++`（见 [18](18-EwokOS常用库).3）之上补充两个"重量级"控件——**WidgetWebview**（网页视图，嵌入浏览器内核渲染网页）与 **WidgetVideo**（视频播放） |
+| **widget++** | 视频项目本地的控件变体：在核心 `widget++`（见 [18](18-libs.zh).3）之上补充两个"重量级"控件——**WidgetWebview**（网页视图，嵌入浏览器内核渲染网页）与 **WidgetVideo**（视频播放） |
 
 对应应用：[projects/video/apps/VideoPlayer](https://github.com/MisaZhu/ewokos.projects/blob/main/video/apps/)、
 库自带的 [bin/mp4player.c](https://github.com/MisaZhu/ewokos.projects/blob/main/video/libs/ffmpeg/bin/)。

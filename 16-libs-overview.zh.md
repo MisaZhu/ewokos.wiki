@@ -1,8 +1,10 @@
 # 16 EwokOS 库生态总览
 
+> 语言: [English](16-libs-overview) | **中文**
+>
 > 本章目标：搞清楚 EwokOS 的"库"是怎么组织的——它们住在哪、分几层、
 > 怎么被编译、怎么被链接进你的程序。这是"ewokos 系列"的第一篇，
-> 后面 [17](17-EwokOS的libc) 讲 libc（C 运行时），[18](18-EwokOS常用库) 讲常用库。
+> 后面 [17](17-libc.zh) 讲 libc（C 运行时），[18](18-libs.zh) 讲常用库。
 
 前 15 章我们把内核、用户态、图形系统都跑通了。但你写一个真实程序时会发现：
 光有 `printf` 不够用——你要读 JSON、要解压文件、要画一张 PNG、要发一个 HTTP 请求、
@@ -106,7 +108,7 @@ EWOK_LIB_X = -lwidget++ -lx++ -lx -ltinyjson -lewokstl -ltinyhttpsc -lsocket
 
 1. **`--start-group ... --end-group`**：告诉链接器在这组库里反复扫描直到没有新的未解析符号。
    因为 `libewoksys`、`libc`、`libgloss` 互相引用，单遍链接会漏符号，成组扫描省事；
-2. **ARM32 多一个 `-lsoftfloat`**：32 位 ARM 目标用软件浮点（见 [17](17-EwokOS的libc) 章），
+2. **ARM32 多一个 `-lsoftfloat`**：32 位 ARM 目标用软件浮点（见 [17](17-libc.zh) 章），
    AArch64/x86 有硬件浮点不需要；
 3. **`$(BSP_LFLAGS)`**：把板级支持包（BSP）的库也带进来，不同机器（树莓派/QEMU virt）不一样。
 

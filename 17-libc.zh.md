@@ -1,8 +1,10 @@
 # 17 EwokOS 的 libc（C 运行时）
 
+> 语言: [English](17-libc) | **中文**
+>
 > 本章目标：拆开 EwokOS 的 C 运行时，看清楚 `printf`、`fopen`、`malloc`、`getpid`
 > 这些你天天用的名字，背后是怎么一层层落到 EwokOS 内核的 `svc` 系统调用上的。
-> 这是"ewokos 系列"的第二篇，承接 [16](16-EwokOS库生态总览) 的库生态地图。
+> 这是"ewokos 系列"的第二篇，承接 [16](16-libs-overview.zh) 的库生态地图。
 
 第 12 章说过，EwokOS 的 C 库由 `libewoksys` + `libgloss` 组成，链接成 `EWOK_LIBC`。
 本章把这句话展开成一张完整的"调用链"图。

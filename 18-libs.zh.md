@@ -1,10 +1,12 @@
 # 18 EwokOS 常用库（libs）
 
+> 语言: [English](18-libs) | **中文**
+>
 > 本章目标：盘点 EwokOS 在 libc 之上准备好的"轮子"——文件系统、图像编解码、字体、
 > 2D 绘图、窗口控件、网络协议、C++ 支持。读完你会知道：想干某件事时，
 > 该去哪个目录找哪个库、链接哪个 `-lxxx`。这是"ewokos 系列"的第三篇（终篇）。
 
-[16](16-EwokOS库生态总览) 给了地图，[17](17-EwokOS的libc) 讲了最底层的 libc。
+[16](16-libs-overview.zh) 给了地图，[17](17-libc.zh) 讲了最底层的 libc。
 本章按"库聚集地"逐层介绍常用库。所有库都遵循 16.3 节讲的统一目录结构。
 
 ## 18.1 基础库（system/basic/libs）
@@ -32,7 +34,7 @@
 |----|--------|--------|------|
 | [tinyjson](https://github.com/MisaZhu/ewokos/blob/master/system/basic/libs/tinyjson/) | `-ltinyjson` | `tinyjson/tinyjson.h` | 轻量 JSON 解析/生成。系统所有 `.json` 配置都靠它（第 10、13 章） |
 | [zlib](https://github.com/MisaZhu/ewokos/blob/master/system/basic/libs/zlib/) | `-lz` | `zlib.h` | 经典压缩库：deflate/inflate、gzip、PNG 的底层依赖 |
-| [openlibm](https://github.com/MisaZhu/ewokos/blob/master/system/basic/libs/openlibm/) | `-lopenlibm` | `math.h` | 数学库 `libm`（[17](17-EwokOS的libc) 章已介绍） |
+| [openlibm](https://github.com/MisaZhu/ewokos/blob/master/system/basic/libs/openlibm/) | `-lopenlibm` | `math.h` | 数学库 `libm`（[17](17-libc.zh) 章已介绍） |
 
 ### 硬件访问
 
@@ -183,7 +185,7 @@ Grid  Columns  Split  Splitter  Stage  Blank  SpriteAnim  SpriteWin
 
 - **SDL2**（[sw.extra/libs/SDL2/](https://github.com/misazhu/ewokos.extra/blob/main/libs/SDL2/)）——跨平台多媒体/游戏开发层；
 - **curses**（[sw.extra/libs/curses/](https://github.com/misazhu/ewokos.extra/blob/main/libs/curses/)）——文本终端 UI（`libcurses` + `libterminfo`）；
-- **vim**、计算器、日历等应用（`widget++` 的扩展控件则在 `projects` 里，见 [19](19-EwokOS扩展库)）。
+- **vim**、计算器、日历等应用（`widget++` 的扩展控件则在 `projects` 里，见 [19](19-extra-libs.zh)）。
 
 它们同样以源码 vendored、用定制 Makefile 交叉编译，但属于"扩展软件"，
 不在核心 `system/` 构建链里，按需启用。
@@ -200,5 +202,5 @@ Grid  Columns  Split  Splitter  Stage  Blank  SpriteAnim  SpriteWin
 - 更大的第三方套件（SDL2、curses、vim……）在独立子模块 `sw.extra/`。
 
 至此"ewokos 系列"三篇完结：你已经有了一张从 libc 到各类常用库的完整地图。
-接下来做什么？回到 [15 调试与进阶](15-调试技巧与进阶路线)，或挑一个库读它的源码——
+接下来做什么？回到 [15 调试与进阶](15-debug.zh)，或挑一个库读它的源码——
 它们都不大，结构也清晰，非常适合作为进阶练习。

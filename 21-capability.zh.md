@@ -1,5 +1,7 @@
 # 21 Capability 权限机制
 
+> 语言: [English](21-capability) | **中文**
+>
 > 本章目标：理解 EwokOS 的 capability（能力）权限模型——进程凭什么能映射
 > 设备内存、注册中断、给别人发信号？看懂 cnode 能力表、内核检查点、
 > mint/grant 委派机制，以及 `/etc/cap.json` 声明式策略如何让"最小权限"
@@ -7,7 +9,7 @@
 > 对应源码：[cap.h](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/include/cap.h)、
 > [cap.c](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/src/cap.c)、
 > [cap_policy.c](https://github.com/MisaZhu/ewokos/blob/master/system/basic/sys/init/cap_policy.c)。
-> 本章术语（capability/cnode/mint/grant…）见 [附录·术语表](99-术语表-专业名词速查)。
+> 本章术语（capability/cnode/mint/grant…）见 [附录·术语表](99-glossary.zh)。
 
 ## 21.1 为什么需要 capability：从 root 通吃说起
 
