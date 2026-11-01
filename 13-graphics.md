@@ -204,6 +204,82 @@ driver — gets its own chapter too: [Ch. 22](22-xserverd-render).
 - `consoled`: the graphical console (a fullscreen terminal), configured in
   `/etc/console.json`.
 
+### ⑤ 3D and OpenGL: opengl + the vendored mesa compiler
+
+Everything above is 2D. The `projects/opengl` tree adds a **3D stack with a
+real OpenGL ES 2.0 / EGL API** on top of the same framebuffer + g2d plumbing,
+and it is the one place EwokOS carries a real GPU shader compiler. Apps write
+standard GLES2/EGL code (`<GLES2/gl2.h>` + `<EGL/egl.h>`, `glCreateShader` /
+`glDrawArrays` / `eglSwapBuffers`) and never touch the back end directly.
+
+Four pieces, all under
+[projects/opengl/libs/](https://github.com/MisaZhu/ewokos.projects/blob/main/opengl/libs/):
+
+- **`gles`** (`libs/gles`) — the standard API front end, built as
+  **`libGLESv2.a` + `libEGL.a`** and installing the usual `GLES2`/`GLES3`/
+  `EGL`/`KHR` headers. It layers a CPU GLSL ES interpreter (`src/glsl`) and a
+  single engine adapter (`src/engine/pgl_engine.c`, the only TU allowed to
+  include `portablegl.h`) over the rasterizer. An app links just
+  `-lEGL -lGLESv2` (plus `glcommon` and the system X/graph libs);
+  `portablegl` and `pglcompiler` (plus the machine's GPU back end) are
+  MRI-merged into `libGLESv2.a` as **private intermediates** and stay
+  invisible to it.
+- **`portablegl`** (`libs/gles/portablegl`) — a compact, self-contained
+  OpenGL ES 2.x-style rasterizer (vertex/fragment shaders, VBOs, textures,
+  depth test) that renders into a `graph_t`-style framebuffer. This is the
+  engine behind the GLES API.
+- **`glcommon`** (`libs/glcommon`) — the matrix/vector math and GL helpers the
+  apps share.
+- **`pglcompiler`** (`libs/gles/pglcompiler`) — a **vendored copy of mesa's
+  GLSL → NIR compiler front end** (upstream pin `f45825a0`, recorded in
+  [VENDORED.txt](https://github.com/MisaZhu/ewokos.projects/blob/main/opengl/libs/gles/pglcompiler/VENDORED.txt)),
+  shared by every GPU-backed board behind the GPU-neutral `pglcompiler.h`
+  contract (`pglc_*`). The NIR → machine-code **back end** lives with each
+  machine, next to its GPU driver: `machines/raspi5|raspix/system/libs/`
+  `v3dcompiler` (mesa Broadcom `NIR → VIR → QPU`, V3D 4.2/7.1) and
+  `machines/q8b/system/libs/adrenocompiler` (mesa freedreno `NIR → ir3`,
+  Adreno 690). The machine's `make.inc` exports `PGL_G3D=yes` and points
+  `PGL_G3D_COMPILER_DIR` at its back end; the gles Makefile builds front and
+  back end into private archives so GLSL ES 3.10 shaders are compiled to GPU
+  machine code **on the device**.
+
+On ordinary targets the GLES calls rasterize on the CPU — `portablegl` with
+NEON where available, driven by the interpreter in `gles/src/glsl` — and the
+mesa compiler is not involved. On **Raspberry Pi 5** the *same* app binary
+also offloads geometry to the VideoCore VII GPU (V3D 7.1 / BCM2712); the
+engine adapter picks CPU vs GPU per draw, so no app-side change is needed.
+The catch: the V3D 7.1 *binner* cannot rasterize real primitives on BCM2712,
+so `opengl` does the whole transform → light → raster in **CSD compute
+shaders** compiled by the vendored mesa compiler, dispatched through the same
+`g2dd` daemon you met in ② (gated by `PGL_G3D=yes`, exported from the GPU
+machines' `machines/<hw>/system/make.inc`):
+
+```
+portablegl (pgl_g3d)  →  g2dclient  →  g2dd  →  bsp_g3d  →  vc_pgl3d
+      →  machines/raspi5 .../videocore/src/v3d_3d.c  →  V3D CSD dispatch
+      →  machines/q8b    .../adreno/src/adreno_3d.c  →  Adreno CP_EXEC_CS
+```
+
+The compute rasterizer runs in **two passes**: pass 1 transforms and lights
+every vertex once (one invocation per vertex, writing a packed 32-byte
+record); pass 2 rasterizes, one lane per triangle in a 16×16 workgroup,
+resolving depth with an `atomicMin`. That one-lane-per-triangle shape is the
+whole performance point — the V3D 7.1 CSD charges a fixed ~3µs *per
+workgroup*, so collapsing thousands of per-triangle workgroups into a few
+dozen is what lets the GPU path beat the CPU rasterizer on the `teapot`
+demo. The GPU also stays engaged across window resizes: the offload
+framebuffer is allocated with grow-only geometric headroom
+(`pgl_g3d_resize`), so a drag-to-resize collapses into a handful of
+reallocations instead of one per event — never exhausting the kernel's
+contiguous shared-memory pool, which would otherwise silently latch the app
+back to CPU.
+
+The `opengl` apps (`teapot`, `gears`, `3ddemo`, `matrix`, `Fireworks`,
+`imgui_demo`) and the `shadertoy`-style fullscreen-compute demos exercise
+these paths. The same two-pass kernels (`pglcompiler/include/geom_raster_cs.h`)
+are what the Radxa Dragon Q8B build feeds through the Adreno back end; that
+port is compile-verified only — no SC8280XP hardware run yet.
+
 ## 13.3 Follow Along: Run a Graphics Program
 
 Build the full system with graphics and run it:
@@ -248,7 +324,13 @@ routine as Ch. 12, just additionally linking the graphics library.
 - `xserverd` uses an `IPC_MULTI_TASK` thread pool to handle requests in
   parallel, keeping mouse latency low;
 - Windows, themes, and event dispatch all live in userland — a crash won't
-  take the system down.
+  take the system down;
+- 3D/OpenGL lives in `projects/opengl`: apps use a standard **OpenGL ES 2.0 /
+  EGL** API (`libGLESv2`/`libEGL` from `libs/gles`), backed by the
+  `portablegl` rasterizer; a vendored **mesa** GLSL front end (`pglcompiler`)
+  plus a per-machine back end (`v3dcompiler` / `adrenocompiler`) compiles
+  GLSL to GPU code on-device, and on Raspberry Pi 5 geometry is offloaded
+  to the VideoCore VII GPU as two-pass CSD compute shaders through `g2dd`.
 
 To go deeper into the window system, read
 [Ch. 20: the xwm window manager](20-xwm) first, then

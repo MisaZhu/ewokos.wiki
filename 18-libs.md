@@ -46,7 +46,6 @@ Low-level libraries dealing with hardware, filesystems, and data formats
 | Library | Link name | Headers | Purpose |
 |----|--------|--------|------|
 | [gpio](https://github.com/MisaZhu/ewokos/blob/master/system/basic/libs/gpio/) | `-lgpio` | `gpio/gpio.h` | GPIO pin read-write (light LEDs, read buttons, bit-bang protocols) |
-| [usb](https://github.com/MisaZhu/ewokos/blob/master/system/basic/libs/usb/) | `-lusb` | `usb/usb_defs.h`, `usb/bsp_usb.h`, `usb/usbhid.h`, `usb/usbhidsrv.h` | the USB host stack and HID (keyboard/mouse) device support |
 
 ### C++ Support
 
@@ -118,6 +117,18 @@ linked as a bundle via `EWOK_LIB_GRAPH`.
 > libraries and `g2dclient`; `font` depends on `freetype`;
 > `display`/`libiconbuf` depend on `graph`; `textgrid`/`gterminal` depend
 > on `font`+`graph`, and `gterminal` depends on `textgrid`.
+
+### Hardware Access
+
+The bus stacks live in the graphics layer as well, because the daemons that
+consume them (`usbhostd`, `btd`, `hid_keybd`/`hid_moused`/`hid_touchd`,
+`usbfat32fsd`) are built here:
+
+| Library | Link name | Headers | Purpose |
+|----|--------|--------|------|
+| [usb](https://github.com/MisaZhu/ewokos/blob/master/system/gui/libs/usb/) | `-lusb` | `usb/usb_defs.h`, `usb/bsp_usb.h`, `usb/usbhid.h`, `usb/usbhidsrv.h` | the USB host stack and HID (keyboard/mouse) device support |
+| [hid](https://github.com/MisaZhu/ewokos/blob/master/system/gui/libs/hid/) | `-lhid` | `hid/hid_defs.h`, `hid/hid_report.h`, `hid/hid_srv.h` | bus-independent HID report parsing plus the subscriber-queue service shared by the USB and bluetooth daemons |
+| [bt](https://github.com/MisaZhu/ewokos/blob/master/system/gui/libs/bt/) | headers only | `bt/bsp_bt.h` | the per-machine bluetooth HCI transport contract that every libbsp implements |
 
 ## 18.3 The Window Libraries (system/xwin/libs)
 
@@ -196,8 +207,9 @@ The repo also has a separate submodule
 [sw.extra/](https://github.com/misazhu/ewokos.extra/blob/main/), collecting larger third-party suites and
 applications, for example:
 
-- **SDL2** ([sw.extra/libs/SDL2/](https://github.com/misazhu/ewokos.extra/blob/main/libs/SDL2/)) — a
-  cross-platform multimedia/game development layer;
+- **SDL2** ([system/xwin/libs/SDL2/](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/libs/SDL2/), built
+  with the core `xwin` libs) — a cross-platform multimedia/game development
+  layer; its `sdltest`/`sdl_tetris` programs live in `sw.extra`;
 - **curses** ([sw.extra/libs/curses/](https://github.com/misazhu/ewokos.extra/blob/main/libs/curses/)) — text
   terminal UI (`libcurses` + `libterminfo`);
 - **vim**, a calculator, a calendar, and other applications (the `widget++`
