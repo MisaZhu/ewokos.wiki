@@ -58,10 +58,10 @@ vim. It consists of two static libraries:
 
 ### The SDL2 Family — a Cross-Platform Multimedia Layer
 
-[system/xwin/libs/SDL2/](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/libs/SDL2/) comes from the "Raspberry
+[projects/sdl2/](https://github.com/MisaZhu/ewokos.projects/blob/main/sdl2/) comes from the "Raspberry
 Pi Baremetal" port — a complete set of SDL2 and its official extension
-libraries, now built in the core `xwin` phase (the `sdltest` tool and the
-`sdl_tetris` demo stay here in `sw.extra/bin/` and `sw.extra/apps/`):
+libraries, now built in the `projects` phase (the `sdltest` tool stays here
+in `sw.extra/bin/`):
 
 | Library | Link name | Purpose |
 |----|--------|------|
@@ -92,10 +92,11 @@ carries its own `libs/` with its dedicated third-party libraries. These
 libraries are **not in the core build chain** — they compile together with
 their own applications.
 
-> Note: `projects/Makefile`'s `DIRS = macemu nesemu opengl doom cards mine
-> previous` — i.e. emulators and games are built by default; `browser`,
-> `saver`, and `video` are **optional/experimental** applications, built by
-> entering their directories separately when needed.
+> Note: `projects/Makefile`'s `DIRS` lists everything built by default
+> (sdl2, macemu, nesemu, opengl, opencl, vulkan, imgui, games, ereader,
+> video, cube, oled_saver, camera, browser, git). To build or clean only
+> selected projects, use `make projs <dir> ...` / `make clean projs <dir> ...`
+> from the machine's `system/` directory (see 19.5).
 
 ### browser — Web Browsing
 
@@ -164,7 +165,7 @@ extension libraries. Their source code itself is a fine example of "porting
 | I want to… | Use this library | Where |
 |--------|----------|------|
 | build fullscreen text/character UIs (menus, panels) | curses (libcurses + libterminfo) | `sw.extra/libs/curses` |
-| write games/multimedia with SDL (cross-platform) | SDL2 + image/mixer/ttf/gfx | `system/xwin/libs/SDL2` |
+| write games/multimedia with SDL (cross-platform) | SDL2 + image/mixer/ttf/gfx | `projects/sdl2` |
 | embed web/video widgets in a window | widget++ (WidgetWebview/WidgetVideo) | `projects/video/libs/widget++` |
 | render HTML/CSS pages | litehtml + gumbo | `projects/browser/libs` |
 | do 3D/2D graphics math | cglm | `projects/saver/libs` |
@@ -189,8 +190,25 @@ Extension libraries don't go into the core rootfs; the usage is
    `EWOK_LIB_GRAPH`/`EWOK_LIB_X`.
 
 > At the top level you can use `make extra` (in `sw.extra`) to trigger the
-> extension-suite build; `projects` builds per its `Makefile`'s `DIRS`, or
-> by entering subdirectories individually.
+> extension-suite build. `projects` is driven by `make projs` from the
+> machine's `system/` build directory: it builds every dir in
+> `projects/Makefile`'s `DIRS`, stages the apps into the rootfs and
+> refreshes `build_<arch>/`. Both building and cleaning accept project
+> names to act on a subset only:
+>
+> ```bash
+> make projs                 # build all projects
+> make projs vulkan opengl   # build only vulkan and opengl
+> make clean projs           # clean only projects/, keep the system build
+> make clean projs vulkan    # clean only the named project(s)
+> ```
+>
+> A selective build still honors `projects/Makefile`'s ordering edges
+> (e.g. `vulkan: opengl`), so the staged libraries a project links against
+> get an incremental pass first. Run `make projs` from the machine's
+> `system/` directory, not from `projects/` itself: the machine `make.inc`
+> exports the capability flags (ARCH/HW, `PGL_G3D`, ...) that the GPU
+> backends are gated on.
 
 ## 19.6 Summary
 
