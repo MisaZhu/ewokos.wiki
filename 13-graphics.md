@@ -23,11 +23,11 @@ into a hardware mailbox register, and after processing, the GPU writes a
 ```
 CPU: "give me a 1024x768, 32-bit-color framebuffer"  → write the MAILBOX register
 GPU: allocates VRAM, replies "base=0x3E9F0000, width 1024, height 768"
-CPU: maps that physical address into its own memory (SYS_MEM_MAP) and starts writing pixels
+CPU: maps that physical address into its own memory (SYS_MEM_MAP_NOCACHE) and starts writing pixels
 ```
 
 The mailbox protocol is implemented in
-[mailbox.c](https://github.com/MisaZhu/ewokos.machines/blob/main/raspix/kernel/lib/bcm283x/src/mailbox.c).
+[mailbox.c](https://github.com/MisaZhu/ewokos.hardwares/blob/main/raspix/kernel/lib/bcm283x/src/mailbox.c).
 Three functions are enough to understand:
 
 ```c
@@ -85,7 +85,7 @@ philosophy. Layer by layer:
 ### ① The Display Driver: fbdisplayd
 
 The Pi's display driver is at
-[machines/raspix/system/drivers/fbdisplayd/](https://github.com/MisaZhu/ewokos.machines/blob/main/raspix/system/drivers/fbdisplayd/).
+[hardwares/raspix/system/drivers/fbdisplayd/](https://github.com/MisaZhu/ewokos.hardwares/blob/main/raspix/system/drivers/fbdisplayd/).
 It does two things: request the framebuffer via the mailbox; and turn
 `/dev/disp0` into "the screen" — any process can ask over IPC to flush its
 finished pixels to the screen. `displaymand` is the upper-level management
@@ -154,8 +154,10 @@ Stringing three key points together:
    passes an `shm_id`;
 2. **Why physical contiguity**: the hardware 2D engine (and DMA) doesn't
    understand page tables — it works directly with physical addresses.
-   Ordinary `malloc` memory is physically scattered, so the kernel provides
-   a contiguous-memory pool, and `shm_contig_phy_addr` (Ch. 05's `shm.c`)
+   Ordinary `malloc` memory is physically scattered, so the kernel allocates
+   contiguous runs on demand from general RAM (a configured range constraint,
+   not a fixed carved-out pool; idle pages stay reusable), and
+   `shm_contig_phy_addr` (Ch. 05's `shm.c`)
    translates virtual addresses into physical ones;
 3. **Hence two kinds of canvas**: the pure-CPU canvas (`graph_new`) is
    flexible; the hardware-accelerated canvas (`graph_new_shm` + contiguous)
@@ -188,7 +190,7 @@ pool gives mouse events their own worker thread, handled instantly —
 **this is the most typical application of Ch. 09's "thread pool"**.
 
 The window manager (xwm) handles title bars, borders, and dragging, and
-supports multiple themes (`ewokwm`, `mac1984`, `openlook`, etc., chosen by
+supports multiple themes (`ewokwm`, `misawm`, `openlook`, etc., chosen by
 the `XTHEME` environment variable). xwm itself is an independent userland
 process; the IPC protocol between it and xserverd, the shared-memory
 drawing mechanism, and "how to write your own window manager" are covered
@@ -235,9 +237,9 @@ Four pieces, all under
   [VENDORED.txt](https://github.com/MisaZhu/ewokos.projects/blob/main/opengl/libs/gles/pglcompiler/VENDORED.txt)),
   shared by every GPU-backed board behind the GPU-neutral `pglcompiler.h`
   contract (`pglc_*`). The NIR → machine-code **back end** lives with each
-  machine, next to its GPU driver: `machines/raspi5|raspix/system/libs/`
+  machine, next to its GPU driver: `hardwares/raspi5|raspix/system/libs/`
   `v3dcompiler` (mesa Broadcom `NIR → VIR → QPU`, V3D 4.2/7.1) and
-  `machines/q8b/system/libs/adrenocompiler` (mesa freedreno `NIR → ir3`,
+  `hardwares/qcom/8gen3/system/libs/adrenocompiler` (mesa freedreno `NIR → ir3`,
   Adreno 690). The machine's `make.inc` exports `PGL_G3D=yes` and points
   `PGL_G3D_COMPILER_DIR` at its back end; the gles Makefile builds front and
   back end into private archives so GLSL ES 3.10 shaders are compiled to GPU
@@ -252,12 +254,12 @@ The catch: the V3D 7.1 *binner* cannot rasterize real primitives on BCM2712,
 so `opengl` does the whole transform → light → raster in **CSD compute
 shaders** compiled by the vendored mesa compiler, dispatched through the same
 `g2dd` daemon you met in ② (gated by `PGL_G3D=yes`, exported from the GPU
-machines' `machines/<hw>/system/make.inc`):
+machines' `hardwares/<hw>/system/make.inc`):
 
 ```
 portablegl (pgl_g3d)  →  g2dclient  →  g2dd  →  bsp_g3d  →  vc_pgl3d
-      →  machines/raspi5 .../videocore/src/v3d_3d.c  →  V3D CSD dispatch
-      →  machines/q8b    .../adreno/src/adreno_3d.c  →  Adreno CP_EXEC_CS
+      →  hardwares/raspi5 .../videocore/src/v3d_3d.c  →  V3D CSD dispatch
+      →  hardwares/qcom/8gen3    .../adreno/src/adreno_3d.c  →  Adreno CP_EXEC_CS
 ```
 
 The compute rasterizer runs in **two passes**: pass 1 transforms and lights
@@ -277,7 +279,7 @@ back to CPU.
 The `opengl` apps (`teapot`, `gears`, `3ddemo`, `matrix`, `Fireworks`,
 `imgui_demo`) and the `shadertoy`-style fullscreen-compute demos exercise
 these paths. The same two-pass kernels (`pglcompiler/include/geom_raster_cs.h`)
-are what the Radxa Dragon Q8B build feeds through the Adreno back end; that
+are what the Radxa Dragon QCOM8GEN3 build feeds through the Adreno back end; that
 port is compile-verified only — no SC8280XP hardware run yet.
 
 ## 13.3 Follow Along: Run a Graphics Program
@@ -285,7 +287,7 @@ port is compile-verified only — no SC8280XP hardware run yet.
 Build the full system with graphics and run it:
 
 ```bash
-> cd machines/raspix/system
+> cd hardwares/raspix/system
 > make          # the all target includes the x window system
 > make sd
 > make run      # QEMU will pop up a graphical window showing the Pi's "screen"

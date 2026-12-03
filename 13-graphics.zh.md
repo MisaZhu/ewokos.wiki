@@ -18,11 +18,11 @@ GPU 处理后在邮箱里回一条"应答消息"：
 ```
 CPU: "给我一块 1024x768、32位色 的帧缓冲"  → 写 MAILBOX 寄存器
 GPU: 分配显存，回信"基地址=0x3E9F0000, 宽1024 高768"
-CPU: 把该物理地址映射进自己的内存（SYS_MEM_MAP），开始写像素
+CPU: 把该物理地址映射进自己的内存（SYS_MEM_MAP_NOCACHE），开始写像素
 ```
 
 邮箱协议实现在
-[mailbox.c](https://github.com/MisaZhu/ewokos.machines/blob/main/raspix/kernel/lib/bcm283x/src/mailbox.c)。
+[mailbox.c](https://github.com/MisaZhu/ewokos.hardwares/blob/main/raspix/kernel/lib/bcm283x/src/mailbox.c)。
 三个函数看懂就够：
 
 ```c
@@ -73,7 +73,7 @@ void bcm283x_mailbox_call(msg) {   // 一次完整的"问→答"
 ### ① 显示驱动：fbdisplayd
 
 树莓派的显示驱动在
-[machines/raspix/system/drivers/fbdisplayd/](https://github.com/MisaZhu/ewokos.machines/blob/main/raspix/system/drivers/fbdisplayd/)，
+[hardwares/raspix/system/drivers/fbdisplayd/](https://github.com/MisaZhu/ewokos.hardwares/blob/main/raspix/system/drivers/fbdisplayd/)，
 它做两件事：通过 mailbox 申请帧缓冲；把 `/dev/disp0`
 变成"屏幕"——任何进程通过 IPC 请求把画好的像素刷到屏幕。
 `displaymand` 是上层的管理服务（多显示源仲裁、分辨率管理）。
@@ -132,7 +132,8 @@ canvas.phy = shm_contig_phy_addr(g->shm_id, (ewokos_addr_t)g->buffer);
    双方直接操作同一块物理页，IPC 只传一个 `shm_id`；
 2. **为什么要物理连续**：硬件 2D 引擎（以及 DMA）不认页表，
    它直接拿物理地址干活。普通 `malloc` 的内存物理上零散，
-   所以内核提供连续内存池，`shm_contig_phy_addr`（第 05 章的 `shm.c`）
+   所以内核按需从通用 RAM 中分配连续段（配置的是范围约束，
+   不是固定预留池；空闲页仍可被任何进程复用），`shm_contig_phy_addr`（第 05 章的 `shm.c`）
    负责把虚拟地址翻成物理地址；
 3. **于是有了两种画布**：纯 CPU 画布（`graph_new`）灵活，
    硬件加速画布（`graph_new_shm` + 连续）快。图形库自动挑合适的后端。
@@ -156,7 +157,7 @@ canvas.phy = shm_contig_phy_addr(g->shm_id, (ewokos_addr_t)g->buffer);
 **这就是第 09 章"线程池"最典型的应用场景**。
 
 窗口管理器（xwm）负责标题栏、边框、拖动，支持多主题
-（`ewokwm`、`mac1984`、`openlook` 等，由环境变量 `XTHEME` 选择）。
+（`ewokwm`、`misawm`、`openlook` 等，由环境变量 `XTHEME` 选择）。
 xwm 本身是一个独立的用户态进程，它与 xserverd 之间的 IPC 协议、
 共享内存绘制机制以及“如何写一个自己的窗口管理器”，
 在 [第 20 章](20-xwm.zh) 专章详解。xserverd 自己这一侧——客户端怎样把
@@ -195,8 +196,8 @@ xwm 本身是一个独立的用户态进程，它与 xserverd 之间的 IPC 协�
   [VENDORED.txt](https://github.com/MisaZhu/ewokos.projects/blob/main/opengl/libs/gles/pglcompiler/VENDORED.txt)），
   通过与 GPU 无关的 `pglcompiler.h` 契约（`pglc_*`）被所有带 GPU 的板子共用。
   NIR → 机器码的**后端**跟各机器的 GPU 驱动放在一起：
-  `machines/raspi5|raspix/system/libs/v3dcompiler`（mesa Broadcom
-  `NIR → VIR → QPU`，V3D 4.2/7.1）和 `machines/q8b/system/libs/adrenocompiler`
+  `hardwares/raspi5|raspix/system/libs/v3dcompiler`（mesa Broadcom
+  `NIR → VIR → QPU`，V3D 4.2/7.1）和 `hardwares/qcom/8gen3/system/libs/adrenocompiler`
   （mesa freedreno `NIR → ir3`，Adreno 690）。机器的 `make.inc` 导出
   `PGL_G3D=yes` 并用 `PGL_G3D_COMPILER_DIR` 指向自己的后端；gles 的 Makefile
   把前后端各编成私有归档，于是 GLSL ES 3.10 着色器**在设备上**被编成 GPU 机器码。
@@ -208,12 +209,12 @@ BCM2712）；引擎适配层会在每次 draw 时选择走 CPU 还是 GPU，应�
 关键点在于：V3D 7.1 的 *binner* 在 BCM2712 上无法光栅化真实图元，所以
 `opengl` 把整个 变换 → 光照 → 光栅化 都放进由内置 mesa 编译器编译的
 **CSD compute 着色器** 里做，再经由你在 ② 见过的同一个 `g2dd` 守护进程下发
-（由 `PGL_G3D=yes` 门控，由各 GPU 机器的 `machines/<hw>/system/make.inc` 导出）：
+（由 `PGL_G3D=yes` 门控，由各 GPU 机器的 `hardwares/<hw>/system/make.inc` 导出）：
 
 ```
 portablegl (pgl_g3d)  →  g2dclient  →  g2dd  →  bsp_g3d  →  vc_pgl3d
-      →  machines/raspi5 .../videocore/src/v3d_3d.c  →  V3D CSD dispatch
-      →  machines/q8b    .../adreno/src/adreno_3d.c  →  Adreno CP_EXEC_CS
+      →  hardwares/raspi5 .../videocore/src/v3d_3d.c  →  V3D CSD dispatch
+      →  hardwares/qcom/8gen3    .../adreno/src/adreno_3d.c  →  Adreno CP_EXEC_CS
 ```
 
 这个 compute 光栅器分 **两趟**：第一趟对每个顶点做一次变换与光照（一个
@@ -228,7 +229,7 @@ invocation 处理一个顶点，写出紧凑的 32 字节记录）；第二趟�
 
 `opengl` 的应用（`teapot`、`gears`、`3ddemo`、`matrix`、`Fireworks`、
 `imgui_demo`）以及 `shadertoy` 风格的全屏 compute demo 都会走到这些路径。
-同一套两趟内核（`pglcompiler/include/geom_raster_cs.h`）也被 Radxa Dragon Q8B
+同一套两趟内核（`pglcompiler/include/geom_raster_cs.h`）也被 Radxa Dragon QCOM8GEN3
 的构建送进 Adreno 后端；该移植目前只做了编译验证，尚未在 SC8280XP 实机上跑过。
 
 ## 13.3 跟着做：跑一个图形程序
@@ -236,7 +237,7 @@ invocation 处理一个顶点，写出紧凑的 32 字节记录）；第二趟�
 构建带图形的完整系统并运行：
 
 ```bash
-> cd machines/raspix/system
+> cd hardwares/raspix/system
 > make          # all 目标包含 x 窗口系统
 > make sd
 > make run      # QEMU 会弹出图形窗口显示树莓派的"屏幕"
