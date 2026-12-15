@@ -43,6 +43,7 @@ driver API 源码只需改前缀即可编译运行。性能是受欢迎的副产
 | 后端 vtable（`graph_instantiate` / `graph_exec` / `graph_exec_destroy`） | [`projects/kuda/libs/kuda/src/internal.h`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/libs/kuda/src/internal.h) |
 | CPU 模拟器的 graph 回放 | [`projects/kuda/libs/kuda/src/backend_sim.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/libs/kuda/src/backend_sim.c) |
 | Orin KUDA BSP 的 graph 胶合层 | [`hardwares/nvidia/orin.nano/system/libs/kuda/src/backend.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/kuda/src/backend.c) |
+| K3 RVV BSP 的 graph 回放（有序 `k3_launch` 分发） | [`hardwares/spacemit/k3/system/libs/kuda/src/k3_kuda_backend.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/src/k3_kuda_backend.c) |
 | 驱动批处理：模板、一次门铃 exec、队列满重试 | [`ga10b_dev.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/ga10b_dev.c)、[`ga10b_compute.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/ga10b_compute.c) |
 | 驱动 graph API 契约 | [`ga10b_dev.h`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/include/ga10b/ga10b_dev.h) |
 | 宿主 graph 套件（185 断言） | [`projects/kuda/tests/host/test_graph.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/tests/host/test_graph.c) |
@@ -50,6 +51,7 @@ driver API 源码只需改前缀即可编译运行。性能是受欢迎的副产
 | Orin 驱动层桩测试（模板 / 一次门铃） | [`test_graph_tpl.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/test/test_graph_tpl.c) |
 | MMIO 侧门铃检查（受固件门禁） | [`test_integration.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/test/test_integration.c) |
 | 8gen3 优雅降级板载测试 | [`hardwares/qcom/8gen3/system/libs/kuda/test/graph_notsup.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/qcom/8gen3/system/libs/kuda/test/graph_notsup.c) |
+| K3 graph 板载测试（不降级） | [`hardwares/spacemit/k3/system/libs/kuda/test/graph.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/test/graph.c) |
 
 ---
 
@@ -210,6 +212,20 @@ Orin KUDA BSP
 状态布局，驱动可以预填除每次发射地址之外的一切——不重新解析、不逐节点
 重建描述符、每次回放一次门铃。
 
+### SpacemiT K3：RVV 发射路径上的有序回放
+
+K3 KUDA BSP
+（[`k3_kuda_backend.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/src/k3_kuda_backend.c)）
+以与 CPU 模拟器相同的契约填齐三个回调：instantiate 是空操作（RVV 分发
+是同步的，没有什么可预构建），exec 把拓扑有序的发射逐一经由常规
+`k3_launch` 入口回放——RVV 算子或 sim 孪生，与普通 `kuLaunchKernel`
+跑的完全一致——跳过空 join 节点、遇首个错误即停。因此一次
+`kuGraphLaunch` 按序跑完整批并在完成时返回；**这条路径上没有
+`NOT_SUPPORTED` 降级**。`a100_blob` 后端变体
+（[`backend_a100.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/src/backend_a100.c)）
+同样覆盖了 `graph_exec`，让回放走它自己的 A100 邮箱发射而不是继承来的
+sim 发射。
+
 ### 8gen3 Adreno：诚实的优雅降级
 
 q8b 后端**没有 graph 回调**，所以那里 `kuGraphInstantiate` 返回
@@ -237,11 +253,15 @@ instantiate 处探测支持情况并回退到普通发射；什么都不会楔�
 | 核心（宿主，sanitizer） | 两套套件在 `KUDA_SANITIZE=1`（ASan + UBSan）下 | 干净，无报告 |
 | Orin 驱动（宿主桩） | `test_graph_tpl.c`：真链 `ga10b_dev.c` + `ga10b_compute.c` + cubin/QMD 构建器，bring-up/DMA/队列为记录型桩——断言模板 cb0 头、恰两处 QMD 补丁、**每次 exec 一次门铃**（`submit == 1`、逐节点 launch == 0）、参数窗口覆盖、坏内核索引、参数尺寸不匹配、队列满重试 | **PASS**（ASan + UBSan 下亦 PASS） |
 | Orin MMIO 侧 | `test_integration.c` 的 `check_graph_doorbell`（寄存器级的延迟门铃入队 + 单次 submit） | 存在，**受固件门禁**（无签名固件则 SKIP） |
+| K3 RVV 后端（宿主桩） | 真链 `k3_kuda_backend.c` + 真核心 + 真 ops 注册表，对标量 `k3ai_vec_add/mul` 与 syscall/时钟桩链接；板载测试 `test/graph.c`：显式链、拒环、空 join、回放、SetParams、捕获——instantiate/launch 成功、数值校验通过 | **`K3_GRAPH_OK`**，exit 0 |
 | 8gen3 板载（真机） | graph 套件 185 PASS；M0 46 PASS（JSON 回执：`backend=sim`、`machine=aarch64`）；`kuda_vec_add` 在真实 Adreno GPU 上 rc=0；`kuda_graph_notsup` rc=0（降级 + 捕获隔离 + 捕获后 GPU 正确性） | **全绿** |
 
 诚实的范围说明：Orin graph 批处理路径在宿主驱动层验证（驱动写了什么、
-敲了几次门铃）；寄存器级集成检查需要签名固件集。8gen3 BSP 刻意尚无
-硬件 graph 提交——其已验证行为是优雅的 `NOT_SUPPORTED` 降级。
+敲了几次门铃）；寄存器级集成检查需要签名固件集。K3 graph 回放针对真
+后端对象在宿主验证（RVV 内建在 `__riscv_vector` 守卫下编译为空；除测试
+用到的两个算子外 k3ai 算子打桩）；板上 `/bin/k3_kuda_graph` 运行需要
+RISC-V 工具链与板子。8gen3 BSP 刻意尚无硬件 graph 提交——其已验证行为
+是优雅的 `NOT_SUPPORTED` 降级。
 
 ## 32.9 上手试
 
@@ -267,6 +287,13 @@ Orin 驱动层桩测试（在 `hardwares/nvidia/orin.nano/system/libs/ga10b`
 /bin/kuda_test_m0 --module vectorAdd.cubin --fatbin vectorAdd.fatbin --kfatbin ops.kfatbin
 /bin/kuda_vec_add                         # 真实 GPU 数值校验，rc=0
 /bin/kuda_graph_notsup                    # 降级套件，rc=0
+```
+
+K3 板上（以 `make -C hardwares/spacemit/k3/system/libs/kuda ARCH=riscv
+HW=k3 test` 构建，依赖 `/lib/kuda/ops.cubin`）：
+
+```sh
+/bin/k3_kuda_graph                        # 显式 + 捕获，打印 K3_GRAPH_OK
 ```
 
 ---

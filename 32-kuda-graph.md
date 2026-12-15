@@ -51,6 +51,7 @@ Every code reference below points at a real file:
 | Backend vtable (`graph_instantiate` / `graph_exec` / `graph_exec_destroy`) | [`projects/kuda/libs/kuda/src/internal.h`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/libs/kuda/src/internal.h) |
 | CPU simulator graph replay | [`projects/kuda/libs/kuda/src/backend_sim.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/libs/kuda/src/backend_sim.c) |
 | Orin KUDA BSP graph glue | [`hardwares/nvidia/orin.nano/system/libs/kuda/src/backend.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/kuda/src/backend.c) |
+| K3 RVV BSP graph replay (ordered `k3_launch` dispatch) | [`hardwares/spacemit/k3/system/libs/kuda/src/k3_kuda_backend.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/src/k3_kuda_backend.c) |
 | Driver batch: templates, one-doorbell exec, queue-full retry | [`ga10b_dev.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/ga10b_dev.c), [`ga10b_compute.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/ga10b_compute.c) |
 | Driver graph API contract | [`ga10b_dev.h`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/include/ga10b/ga10b_dev.h) |
 | Host graph suite (185 assertions) | [`projects/kuda/tests/host/test_graph.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/tests/host/test_graph.c) |
@@ -58,6 +59,7 @@ Every code reference below points at a real file:
 | Orin driver-level stub test (template / one doorbell) | [`test_graph_tpl.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/test/test_graph_tpl.c) |
 | MMIO-side doorbell check (firmware-gated) | [`test_integration.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/nvidia/orin.nano/system/libs/ga10b/test/test_integration.c) |
 | 8gen3 graceful-degradation board test | [`hardwares/qcom/8gen3/system/libs/kuda/test/graph_notsup.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/qcom/8gen3/system/libs/kuda/test/graph_notsup.c) |
+| K3 graph board test (no degradation) | [`hardwares/spacemit/k3/system/libs/kuda/test/graph.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/test/graph.c) |
 
 ---
 
@@ -249,6 +251,22 @@ already emits a fixed parameter ABI and launch-state layout, the driver
 can pre-fill everything except the per-launch addresses — no re-parsing,
 no per-node descriptor rebuild, one doorbell per replay.
 
+### SpacemiT K3: ordered replay on the RVV launch path
+
+The K3 KUDA BSP
+([`k3_kuda_backend.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/src/k3_kuda_backend.c))
+fills all three callbacks with the same contract as the CPU simulator:
+instantiate is a no-op (the RVV dispatch is synchronous, nothing to
+pre-build), exec replays the topologically ordered launches through the
+regular `k3_launch` entry — RVV operator or sim twin, exactly what an
+ordinary `kuLaunchKernel` would run — skipping empty join nodes and
+stopping at the first error. One `kuGraphLaunch` therefore runs the whole
+batch in order and returns when it is complete; **no `NOT_SUPPORTED`
+degradation on this path**. The `a100_blob` backend variant
+([`backend_a100.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/src/backend_a100.c))
+overrides `graph_exec` the same way so replay goes through its A100
+mailbox launch instead of the inherited sim launch.
+
 ### 8gen3 Adreno: honest graceful degradation
 
 The q8b backend has **no graph callbacks**, so `kuGraphInstantiate`
@@ -281,11 +299,16 @@ both host suites with ASan + UBSan.
 | Core (host, sanitizers) | both suites under `KUDA_SANITIZE=1` (ASan + UBSan) | clean, no reports |
 | Orin driver (host stub) | `test_graph_tpl.c`: real `ga10b_dev.c` + `ga10b_compute.c` + cubin/QMD builders, recording stubs for bring-up/DMA/queue — asserts template cb0 head, exactly-two-field QMD patch, **one doorbell per exec** (`submit == 1`, per-node launch == 0), param-window overlay, bad kernel index, params-size mismatch, queue-full retry | **PASS** (also under ASan + UBSan) |
 | Orin MMIO side | `check_graph_doorbell` in `test_integration.c` (defer-doorbell queueing + single submit at the register level) | present, **firmware-gated** (SKIPs without the signed blobs) |
+| K3 RVV backend (host stub) | real `k3_kuda_backend.c` + real core + real ops registry linked against scalar `k3ai_vec_add/mul` and syscall/clock shims; board test `test/graph.c`: explicit chain, cycle refusal, empty join, replay, SetParams, capture — instantiate/launch succeed, numeric checks pass | **`K3_GRAPH_OK`**, exit 0 |
 | 8gen3 board (real device) | graph suite 185 PASS; M0 46 PASS (JSON receipt: `backend=sim`, `machine=aarch64`); `kuda_vec_add` rc=0 on the real Adreno GPU; `kuda_graph_notsup` rc=0 (degradation + capture isolation + post-capture GPU correctness) | **all green** |
 
 Honest scope note: the Orin graph batch path is verified at driver level
 on the host (what the driver writes and how often it rings); the
-register-level integration check needs the signed firmware set. The
+register-level integration check needs the signed firmware set. The K3
+graph replay is verified on the host against the real backend object
+(RVV intrinsics compile out under the `__riscv_vector` guard; the k3ai
+operators are stubbed except the two the test exercises); the on-board
+`/bin/k3_kuda_graph` run needs the RISC-V toolchain and board. The
 8gen3 BSP deliberately has no hardware graph submission yet — its
 verified behavior is the graceful `NOT_SUPPORTED` degradation.
 
@@ -313,6 +336,13 @@ On the 8gen3 board (binaries deployed to `/bin`, fixtures in `/home/root`):
 /bin/kuda_test_m0 --module vectorAdd.cubin --fatbin vectorAdd.fatbin --kfatbin ops.kfatbin
 /bin/kuda_vec_add                         # real GPU numeric check, rc=0
 /bin/kuda_graph_notsup                    # degradation suite, rc=0
+```
+
+On the K3 board (built with `make -C hardwares/spacemit/k3/system/libs/kuda
+ARCH=riscv HW=k3 test`, expects `/lib/kuda/ops.cubin`):
+
+```sh
+/bin/k3_kuda_graph                        # explicit + capture, prints K3_GRAPH_OK
 ```
 
 ---
