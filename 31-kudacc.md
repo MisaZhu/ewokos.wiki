@@ -3,10 +3,11 @@
 > Language: **English** | [中文](31-kudacc.zh)
 >
 > Goal: understand `projects/kudacc` — an nvcc-shaped device compiler that
-> turns **one** CUDA source into GPU binaries for **two different GPU
-> families** (NVIDIA GA10B / sm_87 and Qualcomm Adreno 690), with the entire
-> CUDA compilation pipeline written in-house and **no dependency on NVIDIA's
-> proprietary toolchain**. This chapter walks the unified-compilation
+> turns **one** CUDA source into device binaries for **three target
+> families** (NVIDIA GA10B / sm_87, Qualcomm Adreno 690, and RV64+RVV /
+> SpacemiT IME2 on the K3 A100 cores), with the entire CUDA compilation
+> pipeline written in-house and **no dependency on NVIDIA's proprietary
+> toolchain**. This chapter walks the unified-compilation
 > architecture stage by stage, with concrete diagrams.
 >
 > **Status: in development, with the GA10B side board-verified.** The M1
@@ -17,7 +18,11 @@
 > (the opseq differential suite; the few declared divergences are tracked in
 > §31.9) and drives coherent LLM decoding at ~19 tok/s; on Adreno 690 (q8b)
 > compilation and loader contracts are verified, but on-device numerical
-> parity remains hardware-gated. The host-compilation / launch-lowering
+> parity remains hardware-gated. The RV64+RVV backend (`kudacc-rv`,
+> `--target riscv64|spacemit.k3`) is QEMU-verified end to end (built-in ops
+> plus 57 custom CUDA kernels at VLEN=1024 and VLEN=256) and board-verified
+> on the SpacemiT K3 by `k3_rvk_check`, with GGUF LLM inference running on
+> the compiled images. The host-compilation / launch-lowering
 > milestones are still ahead. Read this as a working design report, not a
 > finished product.
 >
@@ -114,9 +119,40 @@ Every box maps to a real file:
 | GLSL codegen + sidecar | [`src/codegen/glsl.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/src/codegen/glsl.c), [`src/kmeta.h`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/src/kmeta.h) |
 | NVIDIA backend | [`backends/nv/main.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/backends/nv/main.c) |
 | Adreno backend | [`backends/qc/main.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/backends/qc/main.c) |
+| RV codegen + passes | [`src/codegen/rv_analysis.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/src/codegen/rv_analysis.c), `rv_emit_base.c`, `rv_pass_spmd.c`, `rv_pass_sm.c`, `rv_pass_red.c`, `rv_pass_qdot.c`, [`targets/spacemit_ime2.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/src/codegen/targets/spacemit_ime2.c) |
+| RISC-V backend | [`backends/rv/main.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/backends/rv/main.c) (`kudacc-rv`) |
+| RVK image format | [`libs/kuda/src/rvk_image.h`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/libs/kuda/src/rvk_image.h) (libkuda, ABI v5) |
 | Container packer | [`src/kfatbin_pack.c`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/src/kfatbin_pack.c) |
 | Container format + select | [`libs/kuda/src/kfatbin.h`](https://github.com/MisaZhu/ewokos.projects/blob/main/kuda/libs/kuda/src/kfatbin.h) (libkuda) |
 | Freestanding stub headers | [`include/`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/include) |
+
+### The RISC-V branch: a third target that skips GLSL
+
+The hourglass above is the GPU path. The RV backend widens the same waist
+into a **CPU-vector** target without touching the GLSL stage: from the same
+`kfe` AST, `src/codegen/rv_*.c` emits a freestanding RV64/RVV C99 translation
+unit plus an `rvmeta` sidecar, running SPMD lowering, shared-memory tiling,
+reduction and quantized-dot optimization passes (with a SpacemiT IME2
+matrix-extension target hook). `kudacc-rv` then compiles that TU with a
+RISC-V cross-compiler, links it with `ld.lld` into a **zero-relocation PIC
+image** (`.text` + `.rodata` at VA 0), and parses the ELF symbol table
+in-process to fill each kernel's entry offset — the `.rvk` image
+(`rvk_image` v5). Two targets share this path:
+
+- `--target spacemit.k3` — K3 A100 profile: VLEN=1024, Zvfh, Zicbop and
+  IME2 lowering for quantized matrix ops;
+- `--target riscv64` — plain RV64GCV, zero vendor instructions, portable to
+  any RVV 1.0 CPU or QEMU.
+
+ABI v5 carries `hw_caps`: the image probes IME2 support at load time, so a
+newer `.kfatbin` paired with an older `libkudabsp` safely falls back to
+standard RVV instead of crashing. The K3 BSP
+([`k3_kuda_backend.c`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/src/k3_kuda_backend.c))
+loads these images onto the 8× A100 cores with FDT-discovered TCM and an
+IME2 weight tile cache; `projects/llm` accepts `.rvk`/`.kfatbin` modules
+for GGUF inference. The end-to-end flow (build, QEMU verification, board
+deployment, `k3_rvk_check`, LLM) is documented in the
+[K3 Quickstart](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/docs/QUICKSTART.md).
 
 ## 31.3 Stage by stage: how one source becomes two binaries
 
@@ -293,9 +329,11 @@ Host clang/gcc only; kudacc is a host tool, **not** part of the EwokOS target
 image.
 
 ```sh
-make -C projects/kudacc            # bin/kudacc + kudacc-nv + kudacc-qc
+make -C projects/kudacc            # bin/kudacc + kudacc-nv + kudacc-qc + kudacc-rv
 make -C projects/kudacc test       # host suites: kfe / scope / codegen / pack
-make -C projects/kudacc check-ops  # compile ops_all.cu for BOTH targets + validate
+make -C projects/kudacc check-ops  # compile ops_all.cu for the GPU targets + validate
+make -C projects/kudacc check-passes  # RV pass-hit / soundness CI assertions
+make -C projects/kudacc check-rv   # RV end-to-end under QEMU (VLEN 1024 & 256)
 projects/kuda/scripts/build_kfatbin.sh   # regenerate cubin/ops.kfatbin
 ```
 
@@ -338,6 +376,18 @@ the rootfs** — do not look for it there.
   `gridDim` kernels show driver params reserved (`dp=0/4`), proving the
   `load_num_workgroups` rewrite took effect.
 - `--target all` produces one `ops.kfatbin` carrying both entries.
+- **The RV path is numerically verified without hardware**: `make check-rv`
+  compiles the real ops TU plus 57 custom CUDA kernels
+  ([`tests/test_rv_custom.cu`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/tests/test_rv_custom.cu))
+  and runs [`verify_rv`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/tests/verify_rv.c) under
+  `qemu-riscv64` at VLEN=1024 (A100 profile) and VLEN=256 (X100 profile),
+  including a `--strict-fp32` build and a generic `riscv64` build;
+  [`check_rv_passes.py`](https://github.com/MisaZhu/ewokos.projects/blob/main/kudacc/tests/check_rv_passes.py)
+  asserts the optimization passes actually fire. On the K3 board,
+  [`k3_rvk_check`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/system/libs/kuda/test/k3_rvk_check.c)
+  re-verifies the same images on the 8× A100 cores with per-operator error
+  checks and microbenchmarks (`K3_RVK_CHECK_ALL_PASSED`), and
+  `projects/llm` runs GGUF inference on the compiled modules.
 
 **What is still in development / verification:**
 
@@ -399,8 +449,10 @@ nvcc-compatibility effort.
 The driver accepts the nvcc device-compilation surface so existing build
 lines port with minimal change: `-o/-I/-D/-U/-E`, `-std=c++11/14/17`,
 `-arch=sm_87`, `-gencode arch=compute_87,code=sm_87`, `-cubin`, `-fatbin`,
-plus the kudacc extension `--target qcom8gen3|orin.nano|all` (default `all`)
-and `--kfatbin` (the default multi-arch mode). Benign flags (`-lineinfo`,
+plus the kudacc extension `--target qcom8gen3|orin.nano|riscv64|spacemit.k3|all`
+(default `all`; the RV entry is added when `kudacc-rv` is built),
+`--kfatbin` (the default multi-arch mode) and the RV-path flags `--rvk`,
+`--rv-march=<isa>`, `--strict-fp32`, `--trace-passes`. Benign flags (`-lineinfo`,
 `-G`, `-w`, …) warn-and-ignore; semantics-changing flags (`-use_fast_math`,
 `--fmad=false`, `-ftz=true`, …) and host-phase flags (`-c`, `-rdc=true`,
 `-ptx`, …) are **declined with diagnostics**. The full matrix is in the
@@ -409,17 +461,63 @@ and `--kfatbin` (the default multi-arch mode). Benign flags (`-lineinfo`,
 "100% nvcc" is a staged target, not M1: the CLI and phase model are
 nvcc-shaped from the start so coverage can grow without rework.
 
-## 31.9 Capability declaration and the NVIDIA dialect (audit revision; P0-P3 landed, P2 ABI / P4 advanced)
+## 31.9 Capability declaration and the NVIDIA dialect (audit revision; P0-P3 landed, P2 ABI / P4 advanced, P5 integer atomics landed)
 
 **Status: revised after the 2026-12-14 audit; baselines and the expected-kernel list (P0)
 plus ownership diagnostics and the target contract (P1), P2 single-source target layout /
 explicit narrowing / per-target ownership, and P3 per-target profiles (ES 3.20) are
 implemented, and P4 has started (shuffle mask/width tiered by provability and declared).
-P2's real int64/fp64 lowering, the rest of P4 and P5 onward are not.** Keep the in-house kfe and extend CUDA/C++ in stages. GLSL is the sole cross-backend
+P5's integer SSBO atomics landed and were accepted bit-exact on hardware (2026-12-15):
+`nv_atomg` had three wrong bit fields (opcode must be 0x3A8 not 0x9A8; `.E` is bit 72 while
+[73:77] is sz; bit 91 belongs to the opcode, not addr64). Corrected against the sm_87
+instruction spec's ENCODING section, `atomic_hist` is now OK (bit-exact), the codegen's
+`decline:atomics` gate is removed and both ledgers mark it emit.
+P2's real int64/fp64 lowering, the rest of P4, the rest of P5 and P6/P7 are not.** Keep the in-house kfe and extend CUDA/C++ in stages. GLSL is the sole cross-backend
 interchange language; internal NIR is allowed. Evidence and acceptance live in
 [benchmark §8.4](https://github.com/MisaZhu/ewokos/blob/master/docs/benchmark/orin-nano-step-by-step.md), with the design in
 [paper §11](https://github.com/MisaZhu/ewokos/blob/master/docs/papers/kudacc_paper_en.pdf). The layered dialect and profile switch below
 remain a target design, not current support.
+
+Follow-up (2026-12-15): the landing missed the **capability declaration itself** —
+`backends/nv/main.c` still said "Atomics: no codegen emission at all" and `--caps` reported
+all four atomics dimensions as 0, contradicting the bit-exact hardware acceptance. Corrected
+against evidence: orin.nano now declares atomics compiler/runtime/tested = 1 (backed by the
+coverage gate asserting emission for both targets plus board `atomic_hist OK (bit-exact)`),
+while qcom8gen3 sets compiler=1 only (it emits, but with no board available runtime/tested
+stay 0). `test_kcaps.sh` used to lump atomics into the "hardware bit only, must not claim
+implementation" set; that assertion is now a **positive requirement that the atomics claim
+carry hardware acceptance**, while the no-overclaim check for int64/fp64/fp16/wmma stays.
+Float atomics remain declined with attribution.
+
+The same pass found a second instance: `inline_ptx` declared compiler=0 with the comment
+"kfe rejects inline asm", yet `kfe_parse.c` accepts **three** mma.sync templates (m16n8k64
+u4/s4, m16n8k32 u8/s8, m16n8k32 s8/s8), lowers them to IMMA and rejects every other template
+explicitly. That whitelisted subset is exactly the quantized GEMV execution path and is
+board-verified bit-exact, so compiler/runtime/tested are now set with a comment stating it is
+a subset, not general PTX. `wmma` stays compiler=0 — mma.h is still a stub, so the C++ API
+genuinely does not exist. The `--report` surface was also checked: 81 emit / 1 decline, and
+that decline is attributed (attention_decode_gqa3, shared 68608 > 48KB), so "no silent
+decline" holds.
+
+Follow-up (2026-12-15): `__threadfence()` landed end to end. kfe recognises the builtin,
+codegen emits `memoryBarrierBuffer()`, and the NV backend emits `MEMBAR` from
+`nir_intrinsic_barrier` when the execution scope is SCOPE_NONE and the memory scope is
+SCOPE_DEVICE. The `nv_membar` encoder already existed but had no caller. The encoding was
+checked bit-for-bit against nvcc sm_87: opcode `0x992`, device scope **2**,
+`__threadfence_block` CTA scope **0**, flags clear; kudacc matches nvcc below the control
+field. A non-device memory scope fails loudly instead of emitting the wrong scope. The
+vocabulary gains a `threadfence` feature: orin.nano declares hw/compiler/runtime/**tested**, qcom8gen3
+hw/compiler only (ir3 lowers the device-scope barrier itself; with no board, tested stays 0).
+
+**Board acceptance added the same day**: a new `fence_probe` kernel has every thread store
+`p[t]`, `__threadfence()`, `__syncthreads()`, then read a peer slot `p[t^1]`, so the read depends
+on the store being globally visible. The new opseq case checks it against both a host reference
+and nvcc, and **both are bit-exact on GA10B**, taking the suite from 86 to
+**87 OK / 6 known-divergent / 7 SKIP**. The nvcc reference image was rebuilt from the same TU so
+it carries the kernel (otherwise the A side skips). The contract test asserts both targets so
+neither can drift. Coverage passes 33 checks.
+
+
 
 ### Landed: the kcaps declaration, the expected-kernel list, and fail-closed coverage
 
