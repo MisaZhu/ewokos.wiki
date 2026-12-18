@@ -397,10 +397,27 @@ Two ordering rules: the handoff must happen **before** `actived = true`
 (otherwise the boot core wakes the next AP onto the shared boot stack
 still in use), and **after** the full kernel VM is active.
 
-arm v7 and riscv rv64 keep their existing static per-core stacks (v7
-offsets down from the shared slot by core id; rv64 uses a per-hart stack
-array in BSS) and take the weak default in [kernel.c](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/src/kernel.c) —
-no stack swap, just a direct call to `cont`, behavior unchanged.
+arm v7 keeps its existing static per-core stacks (offsetting down from
+the shared slot by core id) and takes the weak default in
+[kernel.c](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/src/kernel.c) — no stack swap, just a direct
+call to `cont`, behavior unchanged. riscv rv64 (k3) has joined the runtime
+scheme too; its strong override lives in
+[rv64 system.S](https://github.com/MisaZhu/ewokos/blob/master/kernel/platform/riscv/arch/rv64/system.S)
+(`ld sp` + `jr`). k3 needed three board-level adaptations:
+
+- Its `__core_id()` derives the core id from which stack region the SP
+  falls into; it now checks the stack-top ranges published in
+  `_core_svc_stacks` (plus the static IRQ stack ranges).
+- At slave entry the SP is still on the shared boot stack, so the SP-based
+  detection would resolve every AP to core 0; the strong
+  `arch_slave_resolve_core` override simply returns the core id passed in
+  by SBI.
+- IRQ stacks and boot page tables are needed at trap entry (before the
+  allocator is up), so they stay static, sized by the **physical hart
+  ceiling**; in the non-RVV configuration the A100 AI harts (8-15) never
+  enter the scheduler — they run concurrent mailbox workers and never
+  reach the handoff hook, so they keep static stacks, selected by hart id
+  in [core_entry.S](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/kernel/bsp/core_entry.S).
 
 ## 7.9 Exercises
 

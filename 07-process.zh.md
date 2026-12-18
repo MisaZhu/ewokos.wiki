@@ -338,9 +338,21 @@ x86 同理（`mov rsp` + `jmp`，见 [x64 system.S](https://github.com/MisaZhu/e
 两个关键时序：换栈必须发生在 `actived = true` **之前**（否则主核会唤醒下一个
 AP，踩掉还在用的共享 boot 栈）；换栈必须在完整页表生效**之后**。
 
-arm v7 与 riscv rv64 保留既有的静态每核栈（v7 按核号向下偏移既有栈槽、rv64
-用 BSS 每 hart 栈数组），走 [kernel.c](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/src/kernel.c) 里的
-weak 默认实现——不换栈、直接调 `cont`，行为不变。
+arm v7 保留既有的静态每核栈（按核号向下偏移既有栈槽），走
+[kernel.c](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/src/kernel.c) 里的 weak 默认实现——不换栈、
+直接调 `cont`，行为不变。riscv rv64（k3）也已接入运行时方案，强覆盖在
+[rv64 system.S](https://github.com/MisaZhu/ewokos/blob/master/kernel/platform/riscv/arch/rv64/system.S)（`ld sp` + `jr`）。
+k3 有三处板级适配：
+
+- 它的 `__core_id()` 靠 SP 落在哪个栈区间反推核号，改为查
+  `_core_svc_stacks` 的栈顶区间（外加静态 IRQ 栈区间）；
+- 从核入口时 SP 还在共享 boot 栈上，SP 反推会把所有 AP 认成 0 号核，
+  所以 `arch_slave_resolve_core` 强覆盖直接返回 SBI 传入的核号；
+- IRQ 栈与 boot 页表在 trap 入口就要用（先于分配器），仍按**物理 hart
+  上限**静态保留；非 RVV 配置下不进调度器的 A100 AI hart（8-15）并发跑
+  mailbox worker，到不了换栈钩子，保留静态栈、由
+  [core_entry.S](https://github.com/MisaZhu/ewokos.hardwares/blob/main/spacemit/k3/kernel/bsp/core_entry.S)
+  按 hart 号分支换栈。
 
 ## 7.9 动手练习
 
