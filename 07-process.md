@@ -341,6 +341,67 @@ The Pi 3B/4B has 4 cores. EwokOS's approach:
 The line `kernel: start cores ... 0 1 2 3` in the kernel boot log is the
 main core waking the 3 secondary cores.
 
+### Where does each core's kernel stack come from?
+
+When a process traps into the kernel (syscall/interrupt) it switches to a
+kernel stack, and every core needs its own — otherwise two cores trapping
+at the same time would trample each other's stacks. This stack is called
+the **SVC stack**.
+
+The early approach statically reserved `0x4000 × (core ceiling - 1)` in
+the linker script (e.g. [raspi5's mkos.lds.S](https://github.com/MisaZhu/ewokos.hardwares/blob/main/raspi5/kernel/mkos.lds.S)).
+The problem: that "core count" was really the compile-time ceiling
+`MAX_CORE_NUM`, unrelated to the core count actually probed at boot — a
+4-core board still reserved slots for the ceiling, wasting image space.
+Now the stacks are **allocated at runtime from the actual core count**,
+in two tiers:
+
+1. **Shared boot stack**: the linker script keeps a single 16K static
+   `_ap_boot_stack`; every secondary core (AP) enters on it right after
+   waking up. Sharing is safe because the boot core's wake-up loop waits
+   for the previous AP to report `actived` before waking the next — only
+   one AP uses it at any moment.
+2. **Per-core real stack**: before waking the secondaries, the boot core
+   `kmalloc`s one 16K block (`CORE_SVC_STACK_SIZE`) per core for the
+   probed count `_sys_info.cores` and publishes the stack tops into the
+   [_core_svc_stacks](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/include/kernel/core.h) array;
+   core 0 keeps the static `_svc_stack`.
+
+```c
+// kernel.c: boot core, before the start-cores loop
+for(uint32_t i=1; i<_sys_info.cores; i++) {
+    char* stk = kmalloc(CORE_SVC_STACK_SIZE);  // 16K, 16-byte aligned
+    ...
+    _core_svc_stacks[i] = (ewokos_addr_t)(stk + CORE_SVC_STACK_SIZE); // top
+}
+```
+
+An AP cannot use that kmalloc'd stack right away: its bootstrap page
+tables map only the kernel image region, the heap is not mapped, and
+touching it would fault. So [_slave_kernel_entry_c](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/src/kernel.c)
+first switches to the full kernel VM, then calls
+`arch_ap_stack_handoff(cid, cont)` to swap stacks and tail-call the rest
+of the bring-up. The aarch64 strong override is just four instructions
+([system.S](https://github.com/MisaZhu/ewokos/blob/master/kernel/platform/aarch64/arch/v8/system.S)):
+
+```asm
+arch_ap_stack_handoff:
+    ldr x2, =_core_svc_stacks
+    ldr x2, [x2, x0, lsl #3]   // this core's stack top
+    mov sp, x2                 // swap stacks
+    br x1                      // tail-call cont(cid)
+```
+
+x86 does the same (`mov rsp` + `jmp`, see [x64 system.S](https://github.com/MisaZhu/ewokos/blob/master/kernel/platform/x86/arch/x64/system.S)).
+Two ordering rules: the handoff must happen **before** `actived = true`
+(otherwise the boot core wakes the next AP onto the shared boot stack
+still in use), and **after** the full kernel VM is active.
+
+arm v7 and riscv rv64 keep their existing static per-core stacks (v7
+offsets down from the shared slot by core id; rv64 uses a per-hart stack
+array in BSS) and take the weak default in [kernel.c](https://github.com/MisaZhu/ewokos/blob/master/kernel/kernel/src/kernel.c) —
+no stack swap, just a direct call to `cont`, behavior unchanged.
+
 ## 7.9 Exercises
 
 1. Boot the system, run `ps`, and explain each process's state against the
@@ -367,6 +428,9 @@ main core waking the 3 secondary cores.
 - fork uses copy-on-write, exec replaces the entire memory space, exit
   turns into a zombie first;
 - A microkernel injects interrupt/IPC requests into target processes via
-  "context hijacking".
+  "context hijacking";
+- Per-core SVC stacks are kmalloc'd at boot from the actual core count;
+  APs enter on a shared static boot stack and hand off once the full
+  kernel VM is active.
 
 Next chapter: how user programs knock on the kernel's door — system calls.
