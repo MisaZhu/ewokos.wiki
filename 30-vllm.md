@@ -140,5 +140,7 @@ that skips the unsupported queries.
 ---
 
 Next to [29 PyTorch on KUDA](29-pytorch) for the framework underneath
-and [28 KUDA](28-kuda) for the compute layer; unfamiliar abbreviations
-are in the [glossary](99-glossary).
+and [28 KUDA](28-kuda) for the compute layer; the next serving
+consumer, [34 SGLang](34-sglang), builds its RadixAttention prefix
+cache and cache-aware scheduler directly on this subset. Unfamiliar
+abbreviations are in the [glossary](99-glossary).

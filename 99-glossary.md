@@ -166,7 +166,7 @@
 | **wsr / winr** | Workspace / Window Rect | The workspace rect (where the app draws) / the window outer-frame rect (including title bar, borders, shadow; computed by xwm). | Ch. 20 |
 | **frame_g** | Frame Graph | Each window's decoration-layer shared-memory canvas, on which xwm draws the title bar/buttons/borders. | Ch. 20 |
 | **frame areas (hot zones)** | — | The hit-test rectangles for the title bar, close/maximize/minimize buttons, and resize corner — computed by xwm, cached by xserverd. | Ch. 20 |
-| **theme** | — | A window-appearance style pack (ewokwm, misawm, openlook, etc.), chosen by `XTHEME`. | Ch. 13 |
+| **theme** | — | A window-appearance style pack (ewokwm, misawm, openlook, etc.), chosen by the `"theme"` key in `/etc/x/x.json`. | Ch. 13 |
 | **ARGB** | Alpha-Red-Green-Blue | 32 bits per pixel: 8 bits of alpha + three color channels. | Ch. 13 |
 | **font rendering** | — | Turning character outlines into pixel rasters, provided by the fontd service. | Ch. 13 |
 
@@ -229,6 +229,11 @@
 | **prefill / decode** | — | The prompt-processing phase (all prompt tokens at once) vs the token-by-token generation phase. | Ch. 30 |
 | **SSE** | Server-Sent Events | HTTP streaming of `data:` lines; the OpenAI `"stream": true` wire format, terminated by `data: [DONE]`. | Ch. 30 |
 | **FCFS** | First Come, First Served | The vLLM subset's scheduling order. | Ch. 30 |
+| **SGLang subset** | — | EwokOS's SGLang-compatible serving layer (`projects/SGLang`): RadixAttention prefix cache + cache-aware scheduler + `Engine`/`launch_server`, pure Python importing the vllm package. | Ch. 34 |
+| **RadixAttention** | — | SGLang's KV prefix cache: a radix tree over token ids sharing computed pages across requests and turns, with lock refs and LRU eviction; the EwokOS tree is page-granular. | Ch. 34 |
+| **LPM** | Longest Prefix Match | The SGLang subset's cache-aware admission order: longest cached prefix first, FCFS breaks ties. | Ch. 34 |
+| **retract preemption** | — | Returning a running request to the waiting queue when pages run out, keeping its computed full pages cached so re-admission hits its own prefix. | Ch. 34 |
+| **chunked prefill** | — | Budgeting a long prompt's prefill across several engine steps instead of one giant step. | Ch. 34 |
 | **WPR** | Write Protected Region | The secure carve-out GA10B firmware boots from (WPR1). | Ch. 27 |
 | **PMU** | Power Management Unit | GA10B's power microcontroller running an RTOS; its dmesg ring must be acked. | Ch. 27 |
 | **FECS / GPCCS** | Front End / GPC Context Switch | The GR falcon microcontrollers handling context switch, HS-signed at boot. | Ch. 27 |

@@ -46,13 +46,12 @@ This is the classic **separation of mechanism and policy**:
 
 The benefits are immediate:
 
-1. **Reskinning = swapping a process**. The repo ships four ready-made
+1. **Reskinning = swapping a process**. The repo ships three ready-made
    window managers:
-   [opencde](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/opencde/) (SGI IRIX 4Dwm/Motif style,
-   the system default), [ewokwm](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewokwm/) (a modern style with
-   rounded corners + shadows), [misawm](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/misawm/)
-   and [openlook](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/openlook/) (retro OpenLook
-   style) — all four live under `system/xwin/xwm/`. Change one line of a
+   [opencde](https://github.com/MisaZhu/ewokos.projects/blob/main/xwm/opencde/) (SGI IRIX 4Dwm/Motif style,
+   the system default), [ewok](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewok/) (a modern style with
+   rounded corners + shadows) and [misa](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/misa/)
+   — all three live under `system/xwin/xwm/`. Change one line of a
    boot script and the whole face changes;
 2. **If xwm crashes, the desktop survives**. After detecting xwm's death,
    xserverd automatically degrades into "undecorated mode" and keeps
@@ -70,23 +69,35 @@ sample.
 
 ## 20.2 Registration and Discovery: How xwm "Takes Office"
 
-xwm is an ordinary userland process, brought up by the boot script
-[xinit.rd](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/etc/x/xinit.rd):
+xwm is an ordinary userland process, selected by the `"xwm"` key in
+`/etc/x/x.json` and spawned by xserverd itself:
 
-```sh
-@export XTHEME=opencde
-@/bin/ipcserv /sbin/x/xwm_opencde     # started via ipcserv; wait for its registration before continuing
-
-@/bin/x/xlauncher &                   # only then start the desktop launcher and other apps
+```json
+{
+    "theme": "opencde",
+    "xwm": "opencde",
+    ...
+}
 ```
 
+A bare name (no `/`) is looked up under `/sbin/x/xwm/`; a value containing
+a directory is used as the full path. An empty string means no window
+manager (the desktop stays decoration-less). Right after `/dev/x` is
+mounted and served, xserverd's `mounted` hook does
+`fork()` + `proc_detach()` + `proc_exec()` to launch it — fire-and-forget:
+the server composites decoration-less until the xwm registers itself via
+`X_DCNTL_SET_XWM`. The theme pack it uses is likewise selected by the
+`"theme"` key in the same file, read and loaded by xserverd at startup.
+The session script [xinit.rd](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/etc/x/xinit.rd) only
+starts desktop apps (statusbar, launcher, ...), no longer the xwm.
+
 Its `main` function is surprisingly short
-([ewokwm/xwm.cc](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewokwm/xwm.cc)):
+([ewok/xwm.cc](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewok/xwm.cc)):
 
 ```c
 int main(int argc, char** argv) {
     EwokWM xwm;                       // construct the window-manager object (fills the function table)
-    xwm.loadTheme(getenv("XTHEME"));  // load the theme per the XTHEME environment variable
+    xwm.loadTheme();                  // load the theme named by "theme" in /etc/x/x.json
     xwm.run();                        // enter the service loop; from here on, wait for xserverd's calls
     return 0;
 }
@@ -392,7 +403,7 @@ desktop pattern's tile/center/fit modes. **So a minimal WM doesn't need a
 single line of drawing code** — with all defaults you get a plain square
 gray theme.
 
-**Layer 3**: reading [EwokWM](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewokwm/EwokWM.cc) is
+**Layer 3**: reading [EwokWM](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewok/EwokWM.cc) is
 enough — it overrides only the parts it cares about:
 
 - `drawTitle`: title text centered, bright/gray by focus (the base class's
@@ -411,7 +422,7 @@ enough — it overrides only the parts it cares about:
   per pixel with an integer SDF; the crescent-shaped shadow at rounded
   corners appears naturally, no manual splicing of straight strips and arcs.
 
-By contrast, [OpenCDEWM](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/opencde/OpenCDEWM.cc)
+By contrast, [OpenCDEWM](https://github.com/MisaZhu/ewokos.projects/blob/main/xwm/opencde/OpenCDEWM.cc)
 (~400 lines) replicates the SGI IRIX 4Dwm look: a raised Motif molding
 frame with black outlines and two-pixel bevels, checkerboard-dithered
 surfaces, a flat khaki/gray title bar with an oblique (sheared) title, and
@@ -422,9 +433,9 @@ geometry is kept.
 
 ### Follow Along: Write a Minimal WM
 
-1. Create the directory `system/xwin/xwm/mywm/`, copy ewokwm's
-   [Makefile](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewokwm/Makefile), and change the target
-   name to `xwm_my`;
+1. Create the directory `system/xwin/xwm/mywm/`, copy ewok's
+   [Makefile](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewok/Makefile), and change the target
+   name to `my`;
 2. Write `MyWM.h/cc`, overriding nothing at first:
 
 ```cpp
@@ -439,18 +450,26 @@ public:
 
 int main(int argc, char** argv) {
     MyWM xwm;
-    xwm.loadTheme(getenv("XTHEME"));
+    xwm.loadTheme();
     xwm.run();
     return 0;
 }
 ```
 
-3. Edit `hardwares/<your machine>/system/etc/x/xinit.rd`:
+3. Set `"xwm": "my"` and `"theme": "mywm"` in that machine's
+`etc/x/x.json` (the file deployed as `/etc/x/x.json`):
 
-```sh
-@export XTHEME=mywm
-@/bin/ipcserv /sbin/x/xwm_my
+```json
+{
+    "theme": "mywm",
+    "xwm": "my",
+    ...
+}
 ```
+
+The bare name resolves to `/sbin/x/xwm/my` (where the Makefile above
+installs it); a value with a directory would be used as a full path.
+xserverd spawns it as soon as `/dev/x` is served.
 
 4. `make && make sd && make run` — your first window manager is online.
    Afterwards, to change the title bar, override `drawTitle`; to move the
@@ -460,8 +479,9 @@ int main(int argc, char** argv) {
 ### Themes: Separating Data from Code
 
 The same WM program can also have its parameters swapped via a **theme
-file**, by convention at `/usr/x/themes/<theme name>/xwm/theme.json` (e.g.
-[ewokwm's theme.json](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/usr/x/themes/ewokwm/xwm/theme.json)):
+file**. Each WM project ships a `theme/` directory that its Makefile
+installs to `/usr/x/xwm/<wm name>/` (e.g.
+[ewok's theme.json](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewok/theme/theme.json)):
 
 ```json
 {
@@ -475,16 +495,19 @@ file**, by convention at `/usr/x/themes/<theme name>/xwm/theme.json` (e.g.
 }
 ```
 
-The loading path is worth noting: xwm's `loadTheme()` doesn't read the file
-itself — it asks **xserverd** to read it (`X_DCNTL_LOAD_XWM_THEME`), and
-the result is pushed back to xwm via `XWM_CNTL_SET_THEME`. This detour
-exists because the server also needs the theme's `shadow`, `round`, and
-`frame_alpha` during compositing (which pixels are translucent, how large a
-shadow band the drag outline must shrink by) — **theme parameters must
-agree on both sides, so the server acts as the single authoritative
-source** ([xtheme.c](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/drivers/xserverd/xtheme.c) does the
-parsing). Cursor glyphs are also loaded from the theme directory
-`<theme>/xwm/cursors/*.json`.
+The loading path is worth noting: the WM theme follows the **WM's own
+name** (its executable basename), independent of the `"theme"` key in
+`/etc/x/x.json`, which only selects the x server theme (fonts/colors).
+xserverd loads `/usr/x/xwm/<name>/theme.json` at boot for the configured
+`"xwm"`, and again whenever a different WM is switched in or registers
+(`X_DCNTL_SET_XWM` carries the WM's name). The WM itself never reads the
+file: `run()` adopts the server's live theme via `GET_XWM_THEME`, so a WM
+respawn keeps live tweaks instead of resetting them to disk. The server
+stays the single authoritative source because compositing also needs
+`shadow`, `round` and `frame_alpha` (which pixels are translucent, how
+large a shadow band the drag outline must shrink by) —
+[xtheme.c](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/drivers/xserverd/xtheme.c) does the parsing.
+Cursor glyphs load from the same pack, `/usr/x/xwm/<name>/cursors/*.json`.
 
 On top of the system themes, the **setup** app
 ([system/xwin/apps/setup/](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/apps/setup/)) lets each user
@@ -541,7 +564,7 @@ designs.
    IPCs happened in between, and at which step was the cache refreshed);
 4. With the system running, `kill` the xwm process and observe windows
    becoming undecorated but still usable; then manually `ipcserv
-   /sbin/x/xwm_ewok` and watch the windows "automatically dress back up";
+   /sbin/x/xwm/ewok` and watch the windows "automatically dress back up";
 5. Food for thought: why does `DRAW_FRAME` use `ipc_call_wait` (synchronous
    waiting) instead of fire-and-forget? Hint: think about what the
    compositor does with frame_g next.
