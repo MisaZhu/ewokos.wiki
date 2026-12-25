@@ -3,15 +3,18 @@
 > Language: **English** | [中文](31-kudacc.zh)
 >
 > Goal: understand `projects/kudacc` — an nvcc-shaped device compiler that
-> turns **one** CUDA source into device binaries for **four target
+> turns **one** CUDA source into device binaries for **five target
 > families** (NVIDIA GA10B / sm_87, Qualcomm Adreno 690, Broadcom
-> VideoCore VII / V3D 7.1 on raspi5, and RV64+RVV /
-> SpacemiT IME2 on the K3 A100 cores), with the entire CUDA compilation
+> VideoCore VII / V3D 7.1 on raspi5, RV64+RVV /
+> SpacemiT IME2 on the K3 A100 cores, and AMD Radeon 8060S / gfx1151 on
+> Strix Halo), with the entire CUDA compilation
 > pipeline written in-house and **no dependency on NVIDIA's proprietary
-> toolchain**. This chapter walks the unified-compilation
+> toolchain** (the AMD route rides LLVM's AMDGPU device compilation).
+> This chapter walks the unified-compilation
 > architecture stage by stage, with concrete diagrams.
 >
-> **Status: in development, with GA10B, raspi5 and Adreno 690 board-verified.**
+> **Status: in development, with GA10B, raspi5, Adreno 690 and AMD
+> Strix Halo board-verified.**
 > The M1
 > device-compilation pipeline is implemented and host-validated (the whole
 > in-tree operator subset compiles on both targets and every artifact passes
@@ -34,7 +37,14 @@
 > `--target riscv64|spacemit.k3`) is QEMU-verified end to end (built-in ops
 > plus 57 custom CUDA kernels at VLEN=1024 and VLEN=256) and board-verified
 > on the SpacemiT K3 by `k3_rvk_check`, with GGUF LLM inference running on
-> the compiled images. The host-compilation / launch-lowering
+> the compiled images. The AMD backend (`kudacc-amdgpu`,
+> `--target strix.halo|gfx1151`) takes the preprocessed CUDA TU through
+> LLVM's AMDGPU device compilation (clang HIP device mode + llvm-mc,
+> LLVM ≥ 23) into a standalone `ops.gfx1151` image — outside the default
+> `all` kfatbin pack — board-verified on the Radeon 8060S: it drives the
+> native `llm` decode path and, through the g2dd-transport KUDA BSP, the
+> torch/vLLM/SGLang framework stack with the GUI live ([28.6](28-kuda)).
+> The host-compilation / launch-lowering
 > milestones are still ahead. Read this as a working design report, not a
 > finished product.
 >
@@ -757,7 +767,7 @@ instruction spec's ENCODING section, `atomic_hist` is now OK (bit-exact), the co
 P2's real int64/fp64 lowering, the rest of P4, the rest of P5 and P6/P7 are not.** Keep the in-house kfe and extend CUDA/C++ in stages. GLSL is the sole cross-backend
 interchange language; internal NIR is allowed. Evidence and acceptance live in
 [benchmark §8.4](https://github.com/MisaZhu/ewokos/blob/master/docs/benchmark/orin-nano-step-by-step.md), with the design in
-[paper §11](https://github.com/MisaZhu/ewokos/blob/master/docs/papers/kudacc_paper_en.pdf). The layered dialect and profile switch below
+[paper §11](../papers/kudacc_paper_en.pdf). The layered dialect and profile switch below
 remain a target design, not current support.
 
 Follow-up (2026-12-15): the landing missed the **capability declaration itself** —
