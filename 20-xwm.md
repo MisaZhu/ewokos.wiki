@@ -48,7 +48,7 @@ The benefits are immediate:
 
 1. **Reskinning = swapping a process**. The repo ships three ready-made
    window managers:
-   [opencde](https://github.com/MisaZhu/ewokos.projects/blob/main/xwm/opencde/) (SGI IRIX 4Dwm/Motif style,
+   [opencde](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/opencde/) (SGI IRIX 4Dwm/Motif style,
    the system default), [ewok](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/ewok/) (a modern style with
    rounded corners + shadows) and [misa](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/misa/)
    — all three live under `system/xwin/xwm/`. Change one line of a
@@ -422,7 +422,7 @@ enough — it overrides only the parts it cares about:
   per pixel with an integer SDF; the crescent-shaped shadow at rounded
   corners appears naturally, no manual splicing of straight strips and arcs.
 
-By contrast, [OpenCDEWM](https://github.com/MisaZhu/ewokos.projects/blob/main/xwm/opencde/OpenCDEWM.cc)
+By contrast, [OpenCDEWM](https://github.com/MisaZhu/ewokos/blob/master/system/xwin/xwm/opencde/OpenCDEWM.cc)
 (~400 lines) replicates the SGI IRIX 4Dwm look: a raised Motif molding
 frame with black outlines and two-pixel bevels, checkerboard-dithered
 surfaces, a flat khaki/gray title bar with an oblique (sheared) title, and

@@ -20,7 +20,8 @@ ownership: SGLang → vLLM → PyTorch → Python). Verified on the QEMU
 Adreno 690) — unit suite and host→guest/board HTTP both green — and on
 AMD Strix Halo (Radeon 8060S, gfx1151) with the **real GPU**: a
 BSP-linked `_torch.so` dispatches through `TORCH_KUDA_IMAGE` over g2dd's
-CL transport while the GUI keeps rendering. The 8gen3 board build links
+CL transport while the GUI keeps rendering — including a device-resident
+1B GGUF served end-to-end over HTTP. The 8gen3 board build links
 the same portable KUDA CPU-sim backend as QEMU, so that verification
 covers the serving surface on real hardware; the Adreno BSP operator
 image remains the compute path of the native `llm`/kudacc stack there.
@@ -152,7 +153,7 @@ or use the native `/generate` route.
   + determinism + radix reuse + flush_cache + input_ids + cumulative
   SSE, OpenAI models/chat/completions non-stream + SSE, usage
   arithmetic, 400/404 handling, concurrent batching (16 checks).
-- **vLLM regression**: the vLLM subset's 67-test suite stays green
+- **vLLM regression**: the vLLM subset's 82-test host suite stays green
   underneath (two pre-existing KUDA CPU-sim guard bugs in `fence.cu` /
   `q46k_gemv.cu` were fixed along the way).
 - **Guest (QEMU virt, aarch64)**: `/data/test/sglang/run_all.py` ran the
@@ -177,7 +178,15 @@ or use the native `/generate` route.
   there is the same simulation backend as on QEMU; loading a BSP
   operator image via `TORCH_KUDA_IMAGE` requires a BSP-linked KUDA
   runtime — the Adreno path of the native `llm`/kudacc stack
-  ([31](31-kudacc)).
+  ([31](31-kudacc)). Re-verified with the device-resident-generation
+  stack (device-only torch storages, chunked-upload GGUF loader,
+  `attn_output`/`attn_o` name alias): the rebuilt aarch64 CPU-sim
+  `_torch.so`/`_vllm.so` and all three packages were deployed with
+  per-file md5 verification — `Ran 39 tests ... OK` (0.961 s), the
+  vLLM guest suite `Ran 67 tests ... OK` (5.5 s), and 16/16 host→board
+  HTTP checks including page-granular radix reuse (`cached_tokens=80`
+  on a 90-token prompt), a clean 400 for over-context prompts, and
+  cumulative SSE.
 - **Real GPU board (Strix Halo, Radeon 8060S gfx1151)**: the same 39
   cases ran on the *actual GPU* — `TORCH_KUDA_IMAGE=/lib/kuda/ops.gfx1151`
   with a BSP-linked `_torch.so` whose KUDA backend rides g2dd's CL
@@ -188,6 +197,20 @@ or use the native `/generate` route.
   arange(4)² matches a pure-Python reference). `g2dd` idles at 0% CPU
   before and after, and the window system keeps rendering throughout
   ([28.6](28-kuda)).
+- **Device-resident 1B end-to-end (same board)**: `sglang.Engine` with
+  `--device cuda` loads a real ~800 MB GGUF (Llama-3.2-1B, `/llama.gguf`)
+  fully into the kernel's `sys_dma` device memory — weights, KV cache and
+  rope tables never enter the process heap, streamed in by the vLLM
+  subset's chunked device loader ([30.2](30-vllm)). Model load takes
+  ~28 s; offline greedy decode of the "Count" prompt matches the native
+  Linux vLLM reference (2.78 s generate). `python3 -m
+  sglang.launch_server --model-path /llama.gguf --device cuda` then
+  serves the same model over the network: `/health`, `/get_model_info`
+  and `/generate` verified host→board — a 24-token `/generate` returns
+  the reference continuation exactly, three consecutive requests return
+  identical text (device-memory recycling is stable), the python3
+  process stays at 43 MB heap / 2 MB shm, and the GUI stays alive
+  throughout.
 
 Guest loopback HTTP *clients* are limited by the EwokOS TCP stack, so
 in-guest server verification is host→guest as for the vLLM subset; the

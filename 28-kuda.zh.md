@@ -239,8 +239,14 @@ step 的诸发射构建进同一个 IB，且上一次提交还在执行时就开
 `silu_mul`、`rope_*`（Rotary Position Embedding，旋转位置编码的各变体）、
 `argmax_f32`、`attention_decode_gqa(_sc)`（Grouped-Query Attention，分组
 查询注意力），以及面向 llama.cpp K-quant 权重的量化 GEMV kernel
-`q4k_gemv(3)` / `q6k_gemv(3)` / `q4k_row` / `q6k_row`。在 Radxa Dragon
-Q8B（Adreno 690）上的实测（来自上文链接的板级报告）：
+`q4k_gemv(3)` / `q6k_gemv(3)` / `q4k_row` / `q6k_row`。新模型家族又补了四个
+shader：`ssm_conv_silu`（因果卷积 + SiLU 门控）、`gdn_step`（gated
+delta-net 单步）、`rope_neox_part`（部分 GPT-NeoX 旋转编码）与
+`sigmoid_mul`（输出门控）；加上它们后镜像共 42 个 kernel（`ops.q8b`
+210440 B，md5 `ac54ebe3…`），Q8B 上 `LLM_ONLY=qwen4exp llm --selftest
+/lib/kuda/ops.q8b` 以 `selftest: 478 passed, 0 failed` 跑完该段
+（`LLM_SPEC_K=2`）。在 Radxa Dragon Q8B（Adreno 690）上的实测（来自
+上文链接的板级报告）：
 
 | 负载 | 结果 |
 |---|---|
@@ -362,9 +368,14 @@ KUDA 后端。板子带 GUI 启动，`g2dd` 已持有 MES compute 队列；MES �
   （[`bsp_cl_dispatch_karg`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/amd/strix.halo/system/libs/bsp/src/bsp_cl.c)）
   把指针基址映射进 GPU 的 GART，并在共享 CP ring 上发射——与 GUI 的
   2D/3D 工作同一条 ring。
-- **客户端 VA，物理地址发射。** `kuMemAlloc` 返回客户端 shm VA（零拷贝
-  池）。torch 子集把原始 dptr 直接填进 kernel 指针参数，因此后端的发射
-  路径先经池表把 VA→物理转换后再发送；daemon 映射的是*物理*基址。漏掉
+- **客户端 VA，物理地址发射。** `kuMemAlloc` 返回由内核 **`sys_dma`
+  池**（`dma_alloc`）支撑的客户端 VA：≥1MB 的分配独占一段物理连续
+  run，小分配共享 32MB 的 dma bump 池，最后一个切片释放时整池归还
+  内核。这块内存在 GUI 的 shm 窗口之外，容量即 `kernel.conf
+  contig_phy_range` 跨度（经 `sys_get_sys_info` 运行时查询，可上调至
+  接近板载 RAM）—— 足以承载设备常驻的多 GB 模型。torch 子集把原始
+  dptr 直接填进 kernel 指针参数，因此后端的发射路径先经自身的分配表
+  把每个指针解析到物理基址后再发送；daemon 映射的是*物理*基址。漏掉
   这步转换会让 shader 读到垃圾并卡死队列。
 - **算子镜像。** `ops.gfx1151` 由 kudacc 的 AMDGPU 目标从共享
   `ops_all.cu` 编译（[31](31-kudacc.zh)）；BSP 解析与 native `llm`
@@ -377,7 +388,10 @@ KUDA 后端。板子带 GUI 启动，`g2dd` 已持有 MES compute 队列；MES �
 （ones(256)² = 256；arange(4)² 与纯 Python 参考一致），SGLang 子集
 39 用例套件在真实 GPU 上 0.94s 通过（设备名
 `AMD Radeon 8060S (gfx1151, Strix Halo)`），期间 `g2dd` 空闲 0% CPU、
-窗口系统持续渲染（[34](34-sglang.zh)）。
+窗口系统持续渲染（[34](34-sglang.zh)）。vLLM/SGLang 子集还把真实的
+~800MB Llama-3.2-1B GGUF 完整设备常驻在这块 `sys_dma` 内存里 —— 权重、
+KV cache 与 rope 表全程不进进程堆（python3 堆 43MB）—— 并从板上经
+HTTP 对外服务（[30](30-vllm.zh)、[34](34-sglang.zh)）。
 
 ## 28.7 动手试试
 

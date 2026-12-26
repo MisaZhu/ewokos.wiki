@@ -274,8 +274,14 @@ numbers are in
 (rotary position embedding variants), `argmax_f32`,
 `attention_decode_gqa(_sc)` (grouped-query attention), and quantized GEMV
 kernels `q4k_gemv(3)` / `q6k_gemv(3)` / `q4k_row` / `q6k_row` for llama.cpp
-K-quant weights. Measured on the Radxa Dragon Q8B (Adreno 690), from the
-board reports linked above:
+K-quant weights. Four more shaders cover the newer families:
+`ssm_conv_silu` (causal conv + SiLU gate), `gdn_step` (gated delta-net
+step), `rope_neox_part` (partial GPT-NeoX rotary) and `sigmoid_mul`
+(output gate); with them the image holds 42 kernels (`ops.q8b` 210440 B,
+md5 `ac54ebe3…`), and `LLM_ONLY=qwen4exp llm --selftest
+/lib/kuda/ops.q8b` completes that section on the Q8B with
+`selftest: 478 passed, 0 failed` (`LLM_SPEC_K=2`). Measured on the Radxa
+Dragon Q8B (Adreno 690), from the board reports linked above:
 
 | Workload | Result |
 |---|---|
@@ -411,12 +417,19 @@ CL transport (selected with `make KUDA_BACKEND=backend_g2d`; the default
   ([`bsp_cl_dispatch_karg`](https://github.com/MisaZhu/ewokos.hardwares/blob/main/amd/strix.halo/system/libs/bsp/src/bsp_cl.c))
   maps the pointer bases into the GPU's GART and launches on the shared
   CP ring — the same ring the GUI's 2D/3D work uses.
-- **Client VAs, physical launches.** `kuMemAlloc` returns a client-side
-  shm VA (zero-copy pool). The torch subset fills kernel pointer
-  parameters with that raw dptr, so the backend's launch path translates
-  VA→physical through the pool table before sending; the daemon maps
-  *physical* bases. Skipping this translation makes the shader read
-  garbage and wedges the queue.
+- **Client VAs, physical launches.** `kuMemAlloc` returns a client VA
+  backed by the kernel's **`sys_dma` pool** (`dma_alloc`): allocations
+  ≥1 MB get a dedicated physically-contiguous run, smaller ones share
+  32 MB dma-backed bump pools that are returned to the kernel when the
+  last slice frees. This memory lives outside the GUI's shm window, and
+  its capacity is the `kernel.conf contig_phy_range` span (queried at
+  runtime via `sys_get_sys_info`, raisable toward board RAM) — large
+  enough for device-resident multi-GB models. The torch subset fills
+  kernel pointer parameters with that raw dptr, so the backend's launch
+  path resolves each pointer to its physical base through its
+  allocation table before sending; the daemon maps *physical* bases.
+  Skipping this translation makes the shader read garbage and wedges
+  the queue.
 - **Operator image.** `ops.gfx1151` is compiled by kudacc's AMDGPU
   target from the shared `ops_all.cu` ([31](31-kudacc)); the BSP
   parses the same record format as the native `llm` path.
@@ -431,7 +444,11 @@ CL transport (selected with `make KUDA_BACKEND=backend_g2d`; the default
 pure-Python reference), and the SGLang subset's 39-case suite passes in
 0.94 s on the real GPU (device `AMD Radeon 8060S (gfx1151, Strix Halo)`)
 while `g2dd` idles at 0% CPU and the window system keeps rendering
-([34](34-sglang)).
+([34](34-sglang)). The vLLM/SGLang subsets also run a real ~800 MB
+Llama-3.2-1B GGUF fully device-resident in this `sys_dma` memory —
+weights, KV cache and rope tables stay out of the process heap
+(python3 heap 43 MB) — served over HTTP from the board
+([30](30-vllm), [34](34-sglang)).
 
 ## 28.7 Trying it
 
